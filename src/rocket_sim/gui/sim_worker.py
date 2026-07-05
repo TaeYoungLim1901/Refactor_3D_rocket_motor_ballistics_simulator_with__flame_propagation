@@ -1,0 +1,42 @@
+"""QObject worker that owns the simulation state and steps it off the GUI thread.
+
+Lives on a QThread (see main_window.py). Only ever touches numpy/numba
+objects (SimulationState); never touches PyVista or Matplotlib widgets --
+results are marshaled back to the main thread as plain data via step_done.
+"""
+
+from PySide6.QtCore import QObject, Signal, Slot
+
+from rocket_sim.ballistics import SimulationState
+
+
+class SimWorker(QObject):
+    step_done = Signal(dict)
+
+    def __init__(self):
+        super().__init__()
+        self.sim = None
+        self.dt_macro = 0.05
+
+    @Slot(dict)
+    def configure(self, config):
+        self.sim = SimulationState(
+            config["shape"], config["params"], config["grid"],
+            config["ignition_height_pct"], config["At"], config["epsilon"],
+            mode=config.get("mode", "dynamic"),
+            ignition_mode=config.get("ignition_mode", "partial"),
+        )
+        self.dt_macro = config["dt_macro"]
+
+    @Slot()
+    def run_step(self):
+        if self.sim is None:
+            return
+        active = self.sim.step(self.dt_macro)
+        self.step_done.emit({
+            "t": self.sim.t,
+            "pc": self.sim.pc,
+            "thrust": self.sim.thrust,
+            "phi": self.sim.phi,
+            "active": active,
+        })

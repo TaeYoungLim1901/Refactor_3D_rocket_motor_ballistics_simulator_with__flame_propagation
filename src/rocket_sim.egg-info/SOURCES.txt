@@ -1,0 +1,9 @@
+README.md
+pyproject.toml
+src/rocket_sim/__init__.py
+src/rocket_sim.egg-info/PKG-INFO
+src/rocket_sim.egg-info/SOURCES.txt
+src/rocket_sim.egg-info/dependency_links.txt
+src/rocket_sim.egg-info/entry_points.txt
+src/rocket_sim.egg-info/requires.txt
+src/rocket_sim.egg-info/top_level.txt

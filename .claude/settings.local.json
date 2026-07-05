@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Skill(run)",
+      "Skill(run:*)",
+      "PowerShell(& \"D:\\\\vibecoding\\\\.venv\\\\Scripts\\\\python.exe\" \"$env:TEMP\\\\claude\\\\d--vibecoding\\\\23fe0da0-1be3-402e-964f-b407cffd45b8\\\\scratchpad\\\\tailoff_check.py\")"
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rocket_sim"
+version = "0.1.0"
+description = "3D level-set burnback simulator and internal ballistics for KNSB solid rocket motors"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "numpy",
+    "scipy",
+    "numba",
+    "scikit-image",
+    "pyvista",
+    "pyvistaqt",
+    "PySide6",
+    "matplotlib",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+rocket-sim-cli = "rocket_sim.cli:main"
+rocket-sim-viewer = "rocket_sim.viewer:main"
+rocket-sim-gui = "rocket_sim.gui.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

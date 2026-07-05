@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(& \"D:\\\\vibecoding\\\\.venv\\\\Scripts\\\\python.exe\" \"$env:TEMP\\\\claude\\\\d--vibecoding\\\\23fe0da0-1be3-402e-964f-b407cffd45b8\\\\scratchpad\\\\tailoff_check.py\")",
+      "PowerShell(Stop-Process -Id 54016 -Force -ErrorAction SilentlyContinue)"
+    ]
+  }
+}

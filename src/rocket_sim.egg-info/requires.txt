@@ -1,0 +1,11 @@
+numpy
+scipy
+numba
+scikit-image
+pyvista
+pyvistaqt
+PySide6
+matplotlib
+
+[test]
+pytest

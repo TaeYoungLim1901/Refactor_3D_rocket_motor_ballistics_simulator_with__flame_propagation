@@ -1,0 +1,4 @@
+[console_scripts]
+rocket-sim-cli = rocket_sim.cli:main
+rocket-sim-gui = rocket_sim.gui.app:main
+rocket-sim-viewer = rocket_sim.viewer:main
