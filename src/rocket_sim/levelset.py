@@ -103,6 +103,14 @@ def _max_abs_over_band(F, band_i, band_j, band_k):
     return m
 
 
+def _band_indices(cell_mask):
+    """Flat int64 (i, j, k) index arrays of the True cells of a boolean mask
+    -- the single form the njit band kernels consume. Shared by the
+    narrow-band builder and the all-cells (full-grid/warmup) call sites."""
+    band_i, band_j, band_k = np.nonzero(cell_mask)
+    return band_i.astype(np.int64), band_j.astype(np.int64), band_k.astype(np.int64)
+
+
 def build_narrow_band(phi, gamma):
     """Flat (band_i, band_j, band_k) int64 arrays: cells with |phi| < gamma.
     A single np.nonzero pass (not a hand-rolled njit(parallel=True) kernel):
@@ -110,8 +118,7 @@ def build_narrow_band(phi, gamma):
     parallel version would need a two-pass parallel stream-compaction
     (count-then-scatter) to avoid dynamic lists inside njit(parallel=True)
     for a step that is not the per-substep hot path."""
-    band_i, band_j, band_k = np.nonzero(np.abs(phi) < gamma)
-    return band_i.astype(np.int64), band_j.astype(np.int64), band_k.astype(np.int64)
+    return _band_indices(np.abs(phi) < gamma)
 
 
 def compute_cfl_dt_field(F, dx, dy, dz, band_i, band_j, band_k, cfl=0.4):
@@ -141,8 +148,7 @@ def levelset_step(phi, dx, dy, dz, dt, F, inhibited_mask):
     path (advance_levelset) is what the main simulation loop uses at
     production grid sizes."""
     F = _as_field(F, phi.shape)
-    band_i, band_j, band_k = np.nonzero(np.ones(phi.shape, dtype=np.bool_))
-    band_i, band_j, band_k = band_i.astype(np.int64), band_j.astype(np.int64), band_k.astype(np.int64)
+    band_i, band_j, band_k = _band_indices(np.ones(phi.shape, dtype=np.bool_))
     return levelset_step_band(phi, dx, dy, dz, dt, F, inhibited_mask, band_i, band_j, band_k)
 
 
@@ -214,7 +220,6 @@ def numba_warmup():
     phi = np.random.default_rng(0).normal(size=(6, 6, 6)).astype(np.float64)
     mask = np.zeros((6, 6, 6), dtype=np.bool_)
     F = np.full((6, 6, 6), 1.0)
-    band_i, band_j, band_k = np.nonzero(np.ones((6, 6, 6), dtype=np.bool_))
-    band_i, band_j, band_k = band_i.astype(np.int64), band_j.astype(np.int64), band_k.astype(np.int64)
+    band_i, band_j, band_k = _band_indices(np.ones((6, 6, 6), dtype=np.bool_))
     levelset_step_band(phi, 1.0, 1.0, 1.0, 1e-6, F, mask, band_i, band_j, band_k)
     _max_abs_over_band(F, band_i, band_j, band_k)

@@ -6,7 +6,7 @@ repeating QTimer, so a slow step never causes overlapping step requests.
 """
 
 from PySide6.QtCore import QThread, QTimer, Qt, Signal
-from PySide6.QtWidgets import QMainWindow, QSplitter, QWidget
+from PySide6.QtWidgets import QMainWindow, QSplitter
 
 from rocket_sim import geometry
 from rocket_sim.gui.param_panel import ParamPanel
