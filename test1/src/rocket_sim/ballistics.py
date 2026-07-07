@@ -1,0 +1,555 @@
+"""Internal ballistics: a lumped chamber-pressure ODE (the slow overall
+chamber fill/tail-off transient) coupled to a quasi-1D per-z-slice erosive-
+burning model (the spatial pressure/mass-flux/burn-rate distribution),
+itself coupled to the level-set burn area and a dynamic, flame-spread-gated
+ignition field (ignition.py).
+
+Two Pc closure modes for the lumped ODE (see docs/assumptions.md):
+  "dynamic"       -- integrates rho_c via the given mass-conservation ODE and
+                     Pc = rho_c * R * T0 (the project's primary/default mode),
+                     with the ODE's mass-generation term now the *integral*
+                     of the quasi-1D local burn-rate profile (quasi1d.py)
+                     rather than a single scalar Ab*r(Pc).
+  "quasi_steady"  -- algebraic Kn-based formula (whole-chamber, non-erosive),
+                     used only as an internal cross-validation check against
+                     the dynamic mode's plateau. Not to be confused with
+                     quasi1d.py's per-z-node profile -- see that module's
+                     docstring for the disambiguation.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.integrate import solve_ivp
+from scipy.ndimage import label
+
+from rocket_sim import burn_rate, geometry, grain_shapes, ignition, levelset, nozzle, quasi1d
+from rocket_sim.constants import (
+    GAMMA, IGNITION_PC, KNSB_A_MM_S_MPA, KNSB_CSTAR, KNSB_N, KNSB_RHO_P,
+    P_AMBIENT, R_GAS, T0_CHAMBER, V_FLAME_SPREAD,
+)
+
+# Reinitialize phi (EDT-based signed-distance cleanup) once the front has
+# accumulated an estimated travel distance of about one grid cell, tracked
+# here as SimulationState._reinit_progress_accum -- NOT on a fixed
+# macro-step or substep count. Two distinct bugs motivate this, both
+# confirmed by direct regression runs before this fix existed:
+#
+# 1. levelset.advance_levelset's own internal "reinit every N substeps"
+#    counter resets to 0 on every call, and this function calls it fresh
+#    once per macro step. Once the CFL-stable substep size is close to or
+#    larger than dt_macro (one substep per call -- the common case once
+#    burn rate is non-negligible), that internal counter never reaches a
+#    multiple of N *for the lifetime of the whole simulation*, so phi is
+#    never reinitialized at all; it drifts away from a valid
+#    signed-distance field until the true front drifts outside the narrow
+#    band built from it, freezing Ab at a nonzero plateau forever (no
+#    burnout, no tail-off) even though the per-cell burn rate field stays
+#    nonzero throughout.
+# 2. A fixed-MACRO-STEP-COUNT reinit cadence (e.g. "every 5 macro steps")
+#    is not sufficient either: EDT-based reinitialization recomputes phi
+#    from *only* the current +/- sign pattern -- it has no notion of the
+#    sub-cell interpolated crossing position Godunov updates naturally
+#    encode (e.g. phi=+0.3 next to phi=-0.7 implies a crossing 30% into
+#    that cell; EDT instead reconstructs +1*dx/-1*dx, discarding that
+#    sub-cell offset entirely). When the front's per-cycle travel is
+#    smaller than one grid cell (common: e.g. r=0.005 m/s * 5 steps *
+#    dt_macro=0.05s = 1.25mm, less than a ~1.77mm cell at 40 voxels/axis),
+#    no cell's sign has flipped yet, so reinit snaps phi back to the exact
+#    same discretized shape every cycle -- and if the surrounding state
+#    (pressure, rate) is itself nearly steady, the whole system falls into
+#    a stable non-advancing limit cycle at the reinit period (confirmed:
+#    Ab/Pc/thrust cycled with an exact 5-step period, Vc bit-for-bit
+#    frozen, in a 30s regression run using this fixed-count approach).
+#
+# Accumulating estimated distance (running sum of max|F| * dt_macro) and
+# only reinitializing once it exceeds one grid cell sidesteps both: reinit
+# cannot fire before genuine, non-erasable (already sign-flipped) progress
+# has actually occurred, regardless of how the burn rate varies over time.
+# See docs/assumptions.md.
+
+
+@dataclass
+class ChamberState:
+    rho_c: float
+    pc: float
+
+
+def mass_flow_out(pc, At, c_star=KNSB_CSTAR):
+    return pc * At / c_star
+
+
+def mass_flow_gen(rho_p, ab, r):
+    return rho_p * ab * r
+
+
+def pressure_quasi_steady(ab, At, rho_p=KNSB_RHO_P, a=KNSB_A_MM_S_MPA,
+                           n=KNSB_N, c_star=KNSB_CSTAR):
+    """Closed-form quasi-steady Pc solving rho_p*Ab*r(Pc) = Pc*At/c_star,
+    using the burn-rate law's power-law form. Validation-only (see module
+    docstring); the dynamic mode is the simulator's primary output. Whole-
+    chamber and non-erosive by design -- a deliberately simpler reference
+    point, not meant to reproduce the erosive-augmented dynamic mode exactly
+    (see docs/assumptions.md)."""
+    if ab <= 0.0 or At <= 0.0:
+        return 0.0
+    a_prime = burn_rate.burn_rate_coefficient_si(a, n)
+    kn_term = rho_p * ab * a_prime * c_star / At
+    return kn_term ** (1.0 / (1.0 - n))
+
+
+def chamber_pressure_ode_rhs(t, y, m_gen_total, At, vc, c_star, r_gas, t0):
+    rho_c = max(y[0], 0.0)
+    pc = rho_c * r_gas * t0
+    m_out = mass_flow_out(pc, At, c_star)
+    return [(m_gen_total - m_out) / vc]
+
+
+def integrate_ballistics_step(rho_c0, m_gen_total, ab, At, vc, dt, mode="dynamic",
+                               rho_p=KNSB_RHO_P, c_star=KNSB_CSTAR,
+                               r_gas=R_GAS, t0=T0_CHAMBER,
+                               a=KNSB_A_MM_S_MPA, n=KNSB_N):
+    """Advance the chamber state by dt, holding ab/vc/m_gen_total fixed at
+    their already-updated (post level-set-step) values for this substep.
+
+    m_gen_total: rho_p * sum_z(r(z)*Pb(z))*dz from quasi1d.py's resolved
+    per-slice profile -- this is what mode="dynamic"'s ODE integrates (not
+    recomputed from a scalar r(Pc) inside the ODE, since that would only be
+    consistent with the old pure-0D model). ab is still used by
+    mode="quasi_steady", which has its own separate, non-erosive whole-
+    chamber algebraic formula.
+    """
+    if mode == "quasi_steady":
+        pc = pressure_quasi_steady(ab, At, rho_p=rho_p, a=a, n=n, c_star=c_star)
+        rho_c = pc / (r_gas * t0)
+        return ChamberState(rho_c=rho_c, pc=pc)
+
+    if mode != "dynamic":
+        raise ValueError(f"unknown mode: {mode!r}")
+
+    if vc <= 0.0:
+        return ChamberState(rho_c=0.0, pc=0.0)
+
+    sol = solve_ivp(
+        chamber_pressure_ode_rhs, [0.0, dt], [rho_c0],
+        args=(m_gen_total, At, vc, c_star, r_gas, t0),
+        method="RK45", rtol=1e-6, atol=1e-9,
+    )
+    rho_c = max(float(sol.y[0, -1]), 0.0)
+    return ChamberState(rho_c=rho_c, pc=rho_c * r_gas * t0)
+
+
+# Once fewer than this fraction of the initially-burnable volume remains
+# unburned, Ab is forced to 0 (burnout declared) regardless of what the
+# level-set/marching-cubes measurement itself reports. This is not a
+# cosmetic threshold: the remaining burnable annulus/collar can shrink to
+# sub-grid-cell thickness against the permanently-inhibited OD shell before
+# the level set can geometrically resolve full consumption (the same class
+# of finite-resolution residual-collar limitation historically documented
+# for inhibited end faces, encountered here at the OD after long enough
+# runs) -- without this fallback, Ab can plateau at a small nonzero
+# residual indefinitely instead of ever reaching zero. See
+# docs/assumptions.md.
+BURNOUT_UNBURNED_FRACTION = 0.02
+
+# Once mode="dynamic" blowdown has decayed pc to within this ratio of
+# ambient, the simulation is considered finished (matches how thrust
+# curves are conventionally terminated once chamber pressure returns to
+# ambient -- the ODE's exponential decay is asymptotic and never reaches
+# ambient exactly).
+BLOWDOWN_PC_STOP_RATIO = 1.01
+
+# --- Thermodynamic sliver failure (see SimulationState._consume_slivers) ---
+# A connected chunk of still-burnable propellant whose volume falls below
+# this fraction of the initially-burnable volume is treated as a
+# structurally-compromised sliver: in a real high-Tc/high-Pc chamber such a
+# thin fragment mechanically breaks up rather than continuing to regress
+# slowly at its own tiny surface area for many more macro steps (which is
+# what a pure geometric level-set otherwise predicts, producing an
+# unphysically long, low tail on the thrust curve). Removal is geometric
+# only: the sliver's topology is zeroed in phi so its burn-area contribution
+# becomes exactly 0, but its solid mass is NOT injected into the chamber
+# ODE's mass-generation term -- dumping rho_p*volume/dt_macro there acted as
+# a nonphysical detonation impulse that spiked Pc/thrust at burnout. The
+# chamber instead blows down naturally through the nozzle.
+# See docs/assumptions.md.
+SLIVER_VOLUME_FRACTION = 0.02
+
+# The connected-component (scipy.ndimage.label) scan is only run once the
+# total remaining burnable solid has dropped below this fraction of the
+# initial burnable volume. Early in the burn the propellant is a single
+# large connected body far above the sliver threshold, so scanning then
+# would only ever find that one body and cost a full-grid labelling for
+# nothing; detached slivers appear only in the burn tail. See
+# docs/assumptions.md.
+SLIVER_SCAN_UNBURNED_FRACTION = 0.30
+
+# Full 26-connectivity (faces + edges + corners) for the sliver labelling:
+# a chunk touching the main body only at a voxel corner is still physically
+# attached, so treating it as its own isolated sliver would be wrong.
+_SLIVER_CONNECTIVITY = np.ones((3, 3, 3), dtype=int)
+
+
+@dataclass
+class SimulationResult:
+    t: np.ndarray
+    pc: np.ndarray
+    ab: np.ndarray
+    vc: np.ndarray
+    thrust: np.ndarray
+    m_gen: np.ndarray
+    m_out: np.ndarray
+    phi_final: np.ndarray
+
+
+class SimulationState:
+    """One coupled level-set + chamber-ODE + quasi-1D-erosive-burning
+    simulation, advanced one macro-step at a time via .step(). Used by both
+    run_simulation (headless) and the GUI's SimWorker, so the per-step
+    coupling logic exists in exactly one place.
+
+    Each macro step: (1) locate the currently-ignited surface (ignition.py),
+    (2) burning-perimeter/port-area profiles along z from the current phi,
+    (3) quasi-1D local pressure/mass-flux/erosive burn-rate profile
+    (quasi1d.py) anchored to the current lumped Pc, (4) broadcast that
+    profile into a per-cell F field and advance the level set with it,
+    (5) recompute Ab/Vc from the new phi, (6) integrate the lumped chamber
+    ODE over dt_macro using the profile-integrated mass-generation rate,
+    holding Ab/Vc fixed at the new values, (7) compute thrust from the
+    resulting Pc.
+
+    z=0 is the closed head end; z=length is the aft/nozzle end (see
+    quasi1d.py and docs/assumptions.md for this convention).
+    """
+
+    def __init__(self, shape, params, grid, ignition_height_pct, At, epsilon,
+                 mode="dynamic", p_amb=P_AMBIENT, gamma=GAMMA, rho_p=KNSB_RHO_P,
+                 c_star=KNSB_CSTAR, r_gas=R_GAS, t0=T0_CHAMBER,
+                 ignition_pc=IGNITION_PC, v_flame=V_FLAME_SPREAD,
+                 ignition_mode="partial"):
+        """ignition_mode: "partial" (default) -- the flame-spread model
+        seeded at ignition_height_pct, per ignition.compute_ignition_time_
+        field. "full_core" -- every surface ignites simultaneously at t=0
+        (ignition_height_pct is ignored), matching the original project's
+        instant-full-core-ignition behavior; see ignition.compute_full_
+        core_ignition_time_field.
+        """
+        self.grid = grid
+        self.At = At
+        self.epsilon = epsilon
+        self.mode = mode
+        self.p_amb = p_amb
+        self.gamma = gamma
+        self.rho_p = rho_p
+        self.c_star = c_star
+        self.r_gas = r_gas
+        self.t0 = t0
+
+        x2d, y2d = grid.meshgrid_2d()
+        self.phi = grain_shapes.build_grain_sdf(shape, params, x2d, y2d, grid.z)
+        self.od_inhibited_mask = geometry.compute_inhibited_mask(grid, shape, params)
+        # Total volume that could ever be free/gas (excludes the permanently
+        # -inhibited OD shell) -- the denominator for the near-total
+        # -consumption burnout fallback below.
+        self.active_volume_total = grid.voxel_volume * float(np.count_nonzero(~self.od_inhibited_mask))
+
+        if ignition_mode == "full_core":
+            self.t_ignite = ignition.compute_full_core_ignition_time_field(grid)
+        elif ignition_mode == "partial":
+            z_seed = ignition.seed_height_to_z(ignition_height_pct, params.length)
+            self.t_ignite = ignition.compute_ignition_time_field(grid, shape, params, z_seed, v_flame)
+        else:
+            raise ValueError(f"unknown ignition_mode: {ignition_mode!r}")
+
+        self.rho_c = ignition_pc / (r_gas * t0) if mode == "dynamic" else 0.0
+        self.pc = ignition_pc
+        self.t = 0.0
+
+        combined_mask = self._combined_mask(self.t)
+        self.ab = geometry.compute_burning_surface_area(
+            self.phi, grid.dx, grid.dy, grid.dz, combined_mask)
+        self.vc = geometry.compute_free_volume(self.phi, grid.voxel_volume)
+        self._vc_initial = self.vc
+        self.thrust = 0.0
+        self.m_gen = 0.0
+        self.m_out = 0.0
+        self.active = self.ab > 0.0
+        self._burned_out = False
+
+        # introspectable per-step quasi-1D fields (GUI/test access)
+        self.r_profile = np.zeros(grid.nz)
+        self.g_profile = np.zeros(grid.nz)
+        self.p_profile = np.full(grid.nz, self.pc)
+        self.F_field = np.zeros((grid.nx, grid.ny, grid.nz))
+        self._reinit_progress_accum = 0.0
+
+        # introspectable sliver-failure diagnostics (see _consume_slivers).
+        # "removed" = geometrically deleted from phi; this mass is dropped
+        # from the gas balance, never injected into the chamber ODE.
+        self.sliver_mass_last = 0.0   # solid mass removed this step, kg
+        self.n_slivers_last = 0       # count of slivers removed this step
+        self.sliver_mass_total = 0.0  # cumulative solid mass removed, kg
+
+    def _combined_mask(self, t_sim):
+        active_mask = ignition.compute_active_mask(self.t_ignite, t_sim)
+        return self.od_inhibited_mask | ~active_mask
+
+    def _update_thrust(self):
+        if self.pc > self.p_amb:
+            pe = nozzle.exit_pressure_ratio(self.epsilon, self.gamma) * self.pc
+            cf = nozzle.thrust_coefficient(self.pc, pe, self.p_amb, self.epsilon, self.gamma)
+            # Clamped at 0: the simple isentropic Cf formula can go slightly
+            # negative when pc is only just above p_amb (pe < p_amb for a
+            # fixed expansion ratio sized for a much higher operating
+            # pressure -- an over-expanded-flow artifact of the ideal-nozzle
+            # equations, not a real negative-thrust condition). Gradual
+            # flame-spread ignition genuinely passes through this low-pc
+            # regime for a few steps at the start of every run (unlike
+            # instant-full-core ignition, which blows past it before any
+            # step is ever sampled), and blowdown passes through it again
+            # at the tail end, so this guard is load-bearing, not
+            # defensive-only.
+            self.thrust = max(nozzle.thrust(self.pc, self.At, cf), 0.0)
+        else:
+            self.thrust = 0.0
+
+    def _blowdown_step(self, dt_macro):
+        """Ab is permanently zero (the grain is fully consumed, or forced
+        into burnout by the near-total-consumption fallback in step()): the
+        chamber depressurizes through the nozzle alone with no further mass
+        generation. vc is held fixed (no more propellant geometry to
+        evolve) -- the ODE's linear mass_out(pc) term against zero
+        generation gives a genuine exponential decay of pc/thrust toward
+        ambient, rather than the simulation simply stopping at its last
+        active values.
+
+        Uses min(dt_macro, a fraction of the decay time constant) as the
+        actual step size, not dt_macro itself: for a small chamber volume
+        the exponential time constant tau = vc*c_star/(r_gas*t0*At) is
+        often much shorter than a typical macro step (e.g. tau ~ 18ms vs.
+        dt_macro = 50ms is common at these grain/nozzle scales), so
+        advancing by the full dt_macro would resolve the whole decay in a
+        single, near-vertical-looking sample instead of a visible curve.
+        This only changes the internal step granularity during blowdown;
+        callers (run_simulation/SimWorker) are unaffected -- they just keep
+        calling step() and recording until max_time or self.active is
+        False, whatever increment self.t actually advanced by.
+        """
+        tau = self.vc * self.c_star / max(self.r_gas * self.t0 * self.At, 1e-30)
+        dt = min(dt_macro, 0.2 * tau) if tau > 0.0 else dt_macro
+        dt = max(dt, 1e-6)
+
+        state = integrate_ballistics_step(
+            self.rho_c, 0.0, 0.0, self.At, self.vc, dt, mode=self.mode,
+            rho_p=self.rho_p, c_star=self.c_star, r_gas=self.r_gas, t0=self.t0)
+        self.rho_c, self.pc = state.rho_c, state.pc
+        self.m_out = mass_flow_out(self.pc, self.At, self.c_star)
+        self.m_gen = 0.0
+        self.ab = 0.0
+        self._update_thrust()
+        self.t += dt
+        self.active = self.pc > BLOWDOWN_PC_STOP_RATIO * self.p_amb
+        return self.active
+
+    def _consume_slivers(self):
+        """Detect isolated, structurally-compromised propellant slivers in the
+        current phi field and remove them geometrically (requirement 3).
+
+        A "sliver" is a connected component of still-burnable solid (phi > 0
+        and not permanently OD-inhibited) whose volume is below
+        SLIVER_VOLUME_FRACTION of the initially-burnable volume. Physically,
+        such a thin fragment cannot survive the high-Tc/high-Pc chamber: it
+        mechanically breaks up rather than continuing to regress slowly at
+        its own tiny surface area, which is what a pure geometric level set
+        otherwise predicts, producing an unphysically long, low tail on the
+        thrust curve.
+
+        Removal is strictly geometric -- topology only, no mass transfer.
+        Each sliver's cells are driven to the gas side of phi and phi is
+        reinitialised to a valid signed-distance field, so the narrow-band
+        solver and the Ab/Vc measures taken after this call see the sliver
+        as gone: its burn-area contribution is exactly 0 from this step on,
+        and the chamber ODE therefore receives no further generation from it
+        and decays into natural blowdown. The removed solid mass is NOT
+        added to the ODE's mass-generation term: releasing rho_p*volume over
+        a single dt_macro (mass/dt_macro) drove m_gen toward a nonphysical
+        detonation-like impulse and spiked Pc/thrust at burnout. The mass is
+        instead dropped from the gas balance entirely -- a deliberate, small
+        (< SLIVER_VOLUME_FRACTION per sliver) conservation error, accepted
+        in exchange for a numerically stable, physically-plausible tail-off
+        (see docs/assumptions.md).
+
+        Returns the total solid mass (kg) removed this step -- diagnostics
+        only (sliver_mass_last/_total, tests, GUI); callers must not feed it
+        back into the ODE.
+
+        Only runs the (full-grid) connected-component labelling once the total
+        remaining burnable solid is already a small fraction of the initial
+        (SLIVER_SCAN_UNBURNED_FRACTION): detached slivers only appear in the
+        burn tail, so scanning earlier would label a single large body for no
+        benefit. See docs/assumptions.md.
+        """
+        self.sliver_mass_last = 0.0
+        self.n_slivers_last = 0
+
+        unburned_initial = self.active_volume_total - self._vc_initial
+        if unburned_initial <= 0.0:
+            return 0.0
+
+        solid_burnable = (self.phi > 0.0) & (~self.od_inhibited_mask)
+        remaining_vol = float(np.count_nonzero(solid_burnable)) * self.grid.voxel_volume
+        if remaining_vol <= 0.0:
+            return 0.0
+        # Gate: skip the labelling entirely until the burn is well into its
+        # tail (the only regime detached slivers exist in).
+        if remaining_vol > SLIVER_SCAN_UNBURNED_FRACTION * unburned_initial:
+            return 0.0
+
+        labels, n_components = label(solid_burnable, structure=_SLIVER_CONNECTIVITY)
+        if n_components == 0:
+            return 0.0
+
+        # counts[c] = voxel count of component c (index 0 is background).
+        counts = np.bincount(labels.ravel(), minlength=n_components + 1)
+        threshold_vol = SLIVER_VOLUME_FRACTION * unburned_initial
+        sliver_labels = [c for c in range(1, n_components + 1)
+                          if counts[c] * self.grid.voxel_volume < threshold_vol]
+        if not sliver_labels:
+            return 0.0
+
+        remove_mask = np.isin(labels, sliver_labels)
+        removed_mass = self.rho_p * float(np.count_nonzero(remove_mask)) * self.grid.voxel_volume
+
+        # Force the sliver topology to the gas side, then reinitialise so phi
+        # is a valid signed-distance field again (magnitude here is irrelevant
+        # -- reinitialize() rebuilds distances purely from the sign pattern).
+        min_cell = min(self.grid.dx, self.grid.dy, self.grid.dz)
+        self.phi[remove_mask] = -min_cell
+        self.phi = levelset.reinitialize(self.phi, self.grid.dx, self.grid.dy, self.grid.dz)
+        self._reinit_progress_accum = 0.0
+
+        self.sliver_mass_last = removed_mass
+        self.n_slivers_last = len(sliver_labels)
+        self.sliver_mass_total += removed_mass
+        return removed_mass
+
+    def step(self, dt_macro, ab_zero_tol=1e-9):
+        """Advance by one macro step. Once burnout is reached (see
+        BURNOUT_UNBURNED_FRACTION), switches permanently to _blowdown_step
+        instead of stopping outright, so Pc/thrust visibly decay toward
+        ambient rather than the run just ending at its last active values.
+        Returns False once blowdown itself has decayed to ambient, True
+        otherwise."""
+        if self._burned_out:
+            return self._blowdown_step(dt_macro)
+
+        combined_mask = self._combined_mask(self.t)
+        ab, pb_profile = geometry.compute_burning_surface_profile(
+            self.phi, self.grid.dx, self.grid.dy, self.grid.dz, combined_mask)
+
+        unburned_initial = self.active_volume_total - self._vc_initial
+        unburned_now = self.active_volume_total - self.vc
+        unburned_fraction = (unburned_now / unburned_initial) if unburned_initial > 0.0 else 0.0
+
+        if ab <= ab_zero_tol or unburned_fraction <= BURNOUT_UNBURNED_FRACTION:
+            self._burned_out = True
+            return self._blowdown_step(dt_macro)
+
+        area_profile = geometry.compute_port_area_profile(self.phi, self.grid.dx, self.grid.dy)
+        r_profile, g_profile, p_profile = quasi1d.compute_local_burn_rate_profile(
+            pb_profile, area_profile, self.pc, self.grid.dz, rho_p=self.rho_p)
+
+        F_field = np.where(~combined_mask, r_profile[None, None, :], 0.0)
+        self.F_field = F_field  # introspectable: the actual per-cell rate applied this step
+        self.phi = levelset.advance_levelset(
+            self.phi, self.grid.dx, self.grid.dy, self.grid.dz, F_field,
+            self.od_inhibited_mask, dt_total=dt_macro)
+
+        self._reinit_progress_accum += float(F_field.max()) * dt_macro if F_field.size else 0.0
+        min_cell = min(self.grid.dx, self.grid.dy, self.grid.dz)
+        if self._reinit_progress_accum >= min_cell:
+            self.phi = levelset.reinitialize(self.phi, self.grid.dx, self.grid.dy, self.grid.dz)
+            self._reinit_progress_accum = 0.0
+
+        # Thermodynamic sliver failure (requirement 3): detect any
+        # structurally-compromised isolated slivers and zero their topology,
+        # mutating phi in place BEFORE Vc/Ab are re-measured below -- so the
+        # sliver contributes exactly 0 to ab_new/pb_profile_new and the ODE
+        # sees no further generation from it. Its solid mass is deliberately
+        # NOT injected into m_gen: dumping mass/dt_macro as a source term
+        # released the whole sliver in one step and drove the ODE with a
+        # nonphysical detonation-like impulse (terminal Pc/thrust spike).
+        # With no injection, the ODE transitions naturally into exponential
+        # blowdown, d(rho_c*Vc)/dt = -m_out. See _consume_slivers.
+        self._consume_slivers()
+
+        vc = geometry.compute_free_volume(self.phi, self.grid.voxel_volume)
+        combined_mask_new = self._combined_mask(self.t + dt_macro)
+        ab_new, pb_profile_new = geometry.compute_burning_surface_profile(
+            self.phi, self.grid.dx, self.grid.dy, self.grid.dz, combined_mask_new)
+
+        # trapezoidal-averaged Pb(z) for the mass-generation rate realized
+        # over this step (Pb(z) evolves continuously within the step;
+        # pb_profile/pb_profile_new are only its endpoint samples) -- same
+        # pattern the scalar Ab used before, generalized per-slice. A sliver
+        # consumed this step still contributes its ordinary surface burning
+        # via the start-of-step pb_profile half-weight (it was burning when
+        # the step began), but its remaining bulk mass adds nothing here --
+        # pb_profile_new already excludes it, and no mass/dt source term is
+        # added (see the sliver comment above _consume_slivers' call site).
+        m_gen = self.rho_p * float(np.sum(0.5 * (pb_profile + pb_profile_new) * r_profile)) * self.grid.dz
+
+        state = integrate_ballistics_step(
+            self.rho_c, m_gen, ab_new, self.At, vc, dt_macro, mode=self.mode,
+            rho_p=self.rho_p, c_star=self.c_star, r_gas=self.r_gas, t0=self.t0)
+        self.rho_c, self.pc = state.rho_c, state.pc
+        m_out = mass_flow_out(self.pc, self.At, self.c_star)
+        self._update_thrust()
+
+        self.t += dt_macro
+        self.ab = ab_new
+        self.vc = vc
+        self.m_gen = m_gen
+        self.m_out = m_out
+        self.active = True
+        self.r_profile, self.g_profile, self.p_profile = r_profile, g_profile, p_profile
+        return True
+
+
+def run_simulation(shape, params, grid, ignition_height_pct, dt_macro, max_time,
+                    At, epsilon, mode="dynamic", p_amb=P_AMBIENT, gamma=GAMMA,
+                    rho_p=KNSB_RHO_P, c_star=KNSB_CSTAR, r_gas=R_GAS,
+                    t0=T0_CHAMBER, ignition_pc=IGNITION_PC, v_flame=V_FLAME_SPREAD,
+                    ignition_mode="partial", ab_zero_tol=1e-9):
+    """Headless coupled macro-step driver. Stops when the grain is fully
+    consumed (Ab ~ 0) or max_time is reached. See SimulationState for the
+    per-step coupling logic (shared with the GUI's SimWorker)."""
+    sim = SimulationState(shape, params, grid, ignition_height_pct, At, epsilon,
+                           mode=mode, p_amb=p_amb, gamma=gamma, rho_p=rho_p,
+                           c_star=c_star, r_gas=r_gas, t0=t0, ignition_pc=ignition_pc,
+                           v_flame=v_flame, ignition_mode=ignition_mode)
+
+    t_list = [sim.t]
+    pc_list = [0.0]
+    ab_list = [sim.ab]
+    vc_list = [sim.vc]
+    thrust_list = [0.0]
+    m_gen_list = [0.0]
+    m_out_list = [0.0]
+
+    while sim.t < max_time:
+        if not sim.step(dt_macro, ab_zero_tol=ab_zero_tol):
+            break
+        t_list.append(sim.t)
+        pc_list.append(sim.pc)
+        ab_list.append(sim.ab)
+        vc_list.append(sim.vc)
+        thrust_list.append(sim.thrust)
+        m_gen_list.append(sim.m_gen)
+        m_out_list.append(sim.m_out)
+
+    return SimulationResult(
+        t=np.array(t_list), pc=np.array(pc_list), ab=np.array(ab_list),
+        vc=np.array(vc_list), thrust=np.array(thrust_list),
+        m_gen=np.array(m_gen_list), m_out=np.array(m_out_list), phi_final=sim.phi,
+    )

@@ -1,0 +1,105 @@
+"""Quasi-1D axial mass-flux and pressure profile, with Lenoir-Robillard
+erosive-burning augmentation of the local burn rate.
+
+Distinct from ballistics.py's mode="quasi_steady" (a whole-chamber, Kn-based
+algebraic Pc formula used only as an internal cross-validation check) --
+this module computes a *spatial* (along z) profile, not a whole-chamber
+scalar. ballistics.py's existing lumped mass-conservation ODE still governs
+the slow overall chamber fill/tail-off transient (the physically-correct
+"slow" timescale, and what the existing mass-conservation/pressure-curve
+tests validate); this module distributes that instantaneous lumped state
+along z into p(z)/G(z)/r(z) each macro step, quasi-steadily (the flow field
+adjusts to the current burn geometry on an acoustic timescale that is
+orders of magnitude faster than the burn-regression timescale, so treating
+it as instantaneous/quasi-steady within a macro step is standard practice
+for this class of internal-ballistics model, not a shortcut).
+
+Axial convention (new -- the prior 0D model had no directional concept of
+an axis): z=0 is the closed forward/head end (mass flux = 0 there); z=length
+is the aft end where the nozzle is attached (the lumped chamber pressure is
+anchored there, consistent with it driving the existing choked-throat
+mass_flow_out formula in ballistics.py).
+"""
+
+import numpy as np
+
+from rocket_sim import burn_rate
+from rocket_sim.constants import (
+    KNSB_A_MM_S_MPA, KNSB_N, KNSB_RHO_P, LR_ALPHA, LR_BETA, R_GAS, T0_CHAMBER,
+)
+
+_TINY = 1.0e-12
+
+
+def _cumulative_mass_flux(pb_profile, area_profile, r_profile, rho_p, dz):
+    """G(z_k) = (mass generated strictly upstream of k) / A(z_k), marching
+    from the closed head end (index 0, G=0 boundary condition) to the aft
+    end. Exclusive cumulative sum: station k's own local generation joins
+    the flow seen by k+1 onward, not k itself."""
+    mdot_local = rho_p * r_profile * pb_profile * dz
+    mdot_upstream = np.concatenate(([0.0], np.cumsum(mdot_local)[:-1]))
+    return np.where(area_profile > _TINY, mdot_upstream / np.maximum(area_profile, _TINY), 0.0)
+
+
+def _pressure_profile_from_flux(g_profile, p_anchor, r_gas, t0):
+    """Constant-reference-density Bernoulli-type closure: static pressure
+    drops as the mass-flux-driven kinetic energy flux (G^2/rho) rises along
+    the duct. Not a fully compressible isentropic Mach-number solve (that
+    would need iterative root-finding near choking); this is a simpler,
+    always-well-posed algebraic relation that still produces a genuine,
+    monotonic head-to-aft pressure gradient. See docs/assumptions.md.
+    Anchored so the AFT-end node (index -1, nozzle entrance) equals
+    p_anchor, matching how the lumped chamber ODE's Pc already drives the
+    existing choked-nozzle formula."""
+    rho_ref = max(p_anchor / (r_gas * t0), _TINY)
+    p_rel = -(g_profile**2) / rho_ref
+    return p_anchor + (p_rel - p_rel[-1])
+
+
+def _lenoir_robillard_erosive_term(g_profile, r0_profile, area_profile,
+                                    pb_profile, rho_p, alpha, beta):
+    l_char = np.where(pb_profile > _TINY, 4.0 * area_profile / np.maximum(pb_profile, _TINY), np.inf)
+    g_safe = np.maximum(g_profile, _TINY)
+    term = (
+        alpha * g_profile**0.8 / np.maximum(l_char, _TINY) ** 0.2
+        * np.exp(-beta * rho_p * r0_profile / g_safe)
+    )
+    return np.where(g_profile > _TINY, term, 0.0)
+
+
+def compute_local_burn_rate_profile(pb_profile, area_profile, p_lumped, dz,
+                                     rho_p=KNSB_RHO_P, a=KNSB_A_MM_S_MPA,
+                                     n=KNSB_N, alpha=LR_ALPHA, beta=LR_BETA,
+                                     r_gas=R_GAS, t0=T0_CHAMBER):
+    """Given the current per-z-slice burning perimeter density pb_profile
+    (m, already zeroed at not-yet-ignited/inhibited slices by the caller)
+    and port area area_profile (m^2), plus the current lumped chamber
+    pressure p_lumped (Pa, the aft/nozzle-entrance anchor), return
+    (r_local, g_local, p_local), each an (nz,) ndarray:
+
+      r_local: local burn rate (m/s) -- Saint-Robert base rate at the local
+        pressure, plus Lenoir-Robillard erosive augmentation from the local
+        mass flux.
+      g_local: local axial mass flux (kg/m^2/s).
+      p_local: local static pressure (Pa), head end highest, decreasing to
+        p_lumped at the aft/nozzle end.
+
+    Two explicit passes (no iterative/implicit solve): a provisional flux
+    profile from the uniform (p_lumped-based) burn rate is used to resolve
+    p_local, then the base rate is recomputed from that resolved p_local
+    for the returned r_local/g_local -- this lets the base rate track the
+    real axial pressure gradient without an implicit fixed-point loop.
+    """
+    r0_uniform = burn_rate.burn_rate_m_per_s(p_lumped, a, n)
+    g_provisional = _cumulative_mass_flux(
+        pb_profile, area_profile, np.full_like(pb_profile, r0_uniform), rho_p, dz)
+    p_local = _pressure_profile_from_flux(g_provisional, p_lumped, r_gas, t0)
+
+    r0_profile = burn_rate.burn_rate_m_per_s(p_local, a, n)
+    g_local = _cumulative_mass_flux(pb_profile, area_profile, r0_profile, rho_p, dz)
+
+    erosive_term = _lenoir_robillard_erosive_term(
+        g_local, r0_profile, area_profile, pb_profile, rho_p, alpha, beta)
+    r_local = r0_profile + erosive_term
+
+    return r_local, g_local, p_local

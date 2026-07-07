@@ -1,1 +1,9 @@
 /.venv/
+/venv/
+test1/venv/
+
+# Python artifacts
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
