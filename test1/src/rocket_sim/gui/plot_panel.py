@@ -25,11 +25,19 @@ class PlotPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        self.figure = Figure(figsize=(9, 2.5))
+        self.figure = Figure(figsize=(9, 6))
         self.canvas = FigureCanvasQTAgg(self.figure)
         layout.addWidget(self.canvas)
 
-        self.ax_p, self.ax_f, self.ax_ab = self.figure.subplots(1, 3)
+        # 2-over-1 layout (Pc and F on top, Ab centered below) with each axes
+        # box held at a 3:2 width:height ratio -- a full-tab 1x3 row made the
+        # plots tall and skinny once the panel moved into its own tab.
+        gs = self.figure.add_gridspec(2, 2)
+        self.ax_p = self.figure.add_subplot(gs[0, 0])
+        self.ax_f = self.figure.add_subplot(gs[0, 1])
+        self.ax_ab = self.figure.add_subplot(gs[1, :])
+        for ax in (self.ax_p, self.ax_f, self.ax_ab):
+            ax.set_box_aspect(2.0 / 3.0)
         self.ax_p.set_title("Chamber pressure")
         self.ax_p.set_xlabel("t [s]")
         self.ax_p.set_ylabel("Pc [MPa]")
