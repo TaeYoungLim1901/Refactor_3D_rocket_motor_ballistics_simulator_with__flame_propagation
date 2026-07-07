@@ -246,13 +246,23 @@ class SimulationState:
                  cstar_eff=None, r_gas=R_GAS, t0=T0_CHAMBER,
                  ignition_pc=IGNITION_PC, v_flame=V_FLAME_SPREAD,
                  ignition_mode="partial", vc_extra=0.0, cd=1.0,
-                 nozzle_eff=1.0, div_angle_deg=0.0, throat_length=0.0):
+                 nozzle_eff=1.0, div_angle_deg=0.0, throat_length=0.0,
+                 igniter_mass=0.0, igniter_burn_time=0.3):
         """ignition_mode: "partial" (default) -- the flame-spread model
         seeded at ignition_height_pct, per ignition.compute_ignition_time_
         field. "full_core" -- every surface ignites simultaneously at t=0
         (ignition_height_pct is ignored), matching the original project's
         instant-full-core-ignition behavior; see ignition.compute_full_
         core_ignition_time_field.
+
+        igniter_mass / igniter_burn_time: end-burning igniter model -- the
+        igniter charge releases its mass at the constant rate m_ig/t_ig
+        while t < t_ig, as an extra source term in the chamber mass
+        balance (products assumed at the same T0/R as the main propellant).
+        Without it the seed-pressure-only bootstrap blows down while the
+        flame is still spreading (the V-shaped startup dip); a real igniter
+        sustains mass flow through that window. igniter_mass = 0 disables
+        the term and reproduces the pre-igniter behavior exactly.
         """
         self.grid = grid
         self.At = At
@@ -271,6 +281,10 @@ class SimulationState:
         self.nozzle_eff = nozzle_eff
         self.div_angle_deg = div_angle_deg
         self.throat_length = throat_length
+        self.igniter_burn_time = igniter_burn_time
+        self.igniter_rate = (igniter_mass / igniter_burn_time
+                             if igniter_mass > 0.0 and igniter_burn_time > 0.0
+                             else 0.0)
         self.r_gas = r_gas
         self.t0 = t0
 
@@ -567,8 +581,13 @@ class SimulationState:
         # added (see the sliver comment above _consume_slivers' call site).
         m_gen = self.rho_p * float(np.sum(0.5 * (pb_profile + pb_profile_new) * r_profile)) * self.grid.dz
 
+        # Igniter source term: active while t < t_ig (constant-rate,
+        # end-burning charge). Added only to the ODE's generation term --
+        # self.m_gen stays grain-only for bookkeeping and plots.
+        m_gen_ode = m_gen + (self.igniter_rate
+                             if self.t < self.igniter_burn_time else 0.0)
         state = integrate_ballistics_step(
-            self.rho_c, m_gen, ab_new, self.At, vc, dt_macro, mode=self.mode,
+            self.rho_c, m_gen_ode, ab_new, self.At, vc, dt_macro, mode=self.mode,
             rho_p=self.rho_p, c_star=self.c_star, r_gas=self.r_gas, t0=self.t0,
             cd=self.cd)
         self.rho_c, self.pc = state.rho_c, state.pc
@@ -590,7 +609,8 @@ def run_simulation(shape, params, grid, ignition_height_pct, dt_macro, max_time,
                     rho_p=KNSB_RHO_P, cstar_eff=None, r_gas=R_GAS,
                     t0=T0_CHAMBER, ignition_pc=IGNITION_PC, v_flame=V_FLAME_SPREAD,
                     ignition_mode="partial", ab_zero_tol=1e-9, vc_extra=0.0,
-                    cd=1.0, nozzle_eff=1.0, div_angle_deg=0.0, throat_length=0.0):
+                    cd=1.0, nozzle_eff=1.0, div_angle_deg=0.0, throat_length=0.0,
+                    igniter_mass=0.0, igniter_burn_time=0.3):
     """Headless coupled macro-step driver. Stops when the grain is fully
     consumed (Ab ~ 0) or max_time is reached. See SimulationState for the
     per-step coupling logic (shared with the GUI's SimWorker)."""
@@ -599,7 +619,8 @@ def run_simulation(shape, params, grid, ignition_height_pct, dt_macro, max_time,
                            cstar_eff=cstar_eff, r_gas=r_gas, t0=t0, ignition_pc=ignition_pc,
                            v_flame=v_flame, ignition_mode=ignition_mode,
                            vc_extra=vc_extra, cd=cd, nozzle_eff=nozzle_eff,
-                           div_angle_deg=div_angle_deg, throat_length=throat_length)
+                           div_angle_deg=div_angle_deg, throat_length=throat_length,
+                           igniter_mass=igniter_mass, igniter_burn_time=igniter_burn_time)
 
     t_list = [sim.t]
     pc_list = [0.0]

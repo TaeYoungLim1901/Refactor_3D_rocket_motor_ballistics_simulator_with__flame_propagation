@@ -39,7 +39,10 @@ _CONTENT = [
     ("b", "A flame front spreads from the seed height at $v_{flame} = 0.15\\ \\mathrm{m/s}$; each surface"),
     ("b", "element ignites when the arrival-time field $t_{ig}(x) \\leq t$. Full-core mode ignites"),
     ("b", "every surface at $t = 0$. Bootstrap seed pressure $P_{ig} = 0.5\\ \\mathrm{MPa}$ (since $r(0)=0$"),
-    ("b", "makes $P_c = 0$ a degenerate fixed point of the ODE)."),
+    ("b", "makes $P_c = 0$ a degenerate fixed point of the ODE). An end-burning igniter charge"),
+    ("e", "$\\dot m_{ig}(t) = m_{ig}/t_{ig}\\ \\ (t < t_{ig}), \\qquad 0\\ \\ \\mathrm{otherwise}$"),
+    ("b", "adds a constant mass source (products at the main propellant's $T_0$, $R$) sustaining"),
+    ("b", "the chamber during flame spread; $m_{ig} = 0$ recovers the seed-pressure-only bootstrap."),
 
     ("h", "4. Chamber Mass Balance (dynamic mode ODE)"),
     ("e", "$\\dfrac{d\\rho_c}{dt} = \\dfrac{\\dot m_{gen} - \\dot m_{out}}{V_c}, \\qquad P_c = \\rho_c R T_0$"),

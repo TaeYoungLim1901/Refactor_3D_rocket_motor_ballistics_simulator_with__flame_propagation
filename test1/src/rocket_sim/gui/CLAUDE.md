@@ -37,3 +37,6 @@ numpy/VTK state directly.
 - Theory tab uses matplotlib mathtext: **no `\begin{cases}`, no `\text{}`**
   (use `\mathrm{}`); a bad string raises only at first draw, so smoke tests
   must force a render (savefig).
+- Matplotlib canvases consume wheel events, starving an enclosing
+  QScrollArea -- static canvases must override `wheelEvent` with
+  `event.ignore()` (see theory_panel._StaticCanvas).

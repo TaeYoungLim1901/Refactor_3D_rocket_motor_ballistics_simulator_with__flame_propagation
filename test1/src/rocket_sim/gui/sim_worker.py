@@ -31,6 +31,8 @@ class SimWorker(QObject):
             nozzle_eff=config.get("nozzle_eff", 1.0),
             div_angle_deg=config.get("div_angle_deg", 0.0),
             throat_length=config.get("throat_length", 0.0),
+            igniter_mass=config.get("igniter_mass", 0.0),
+            igniter_burn_time=config.get("igniter_burn_time", 0.3),
         )
         self.dt_macro = config["dt_macro"]
         # Emit the t=0 state as a regular sample: plots/history/statistics

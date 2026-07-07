@@ -85,6 +85,16 @@ class ParamPanel(QWidget):
         self.ignition_height_pct = _spin(0.0, 100.0, 0.0, decimals=1)
         grain_form.addRow("Ignition start height (%)", self.ignition_height_pct)
 
+        # End-burning igniter model: constant mass release m_ig/t_ig while
+        # t < t_ig, sustaining chamber pressure during flame spread (a
+        # seed-pressure-only bootstrap blows down first -- the V-shaped
+        # startup dip). 3 g / 0.3 s is a typical BP igniter for this motor
+        # class; set mass to 0 to disable (pre-igniter behavior exactly).
+        self.igniter_mass = _spin(0.0, 100.0, 3.0, decimals=1)
+        self.igniter_burn_time = _spin(0.01, 5.0, 0.3)
+        grain_form.addRow("Igniter mass (g)", self.igniter_mass)
+        grain_form.addRow("Igniter burn time (s)", self.igniter_burn_time)
+
         # Height only means anything in partial (flame-spread) mode -- full
         # core ignition ignites every surface simultaneously at t=0.
         def _on_ignition_mode_changed(index):
@@ -199,6 +209,7 @@ class ParamPanel(QWidget):
             self.outer_diameter, self.length, self.core_diameter,
             self.star_core_diameter, self.star_point_diameter,
             self.star_fillet_radius, self.ignition_height_pct,
+            self.igniter_mass, self.igniter_burn_time,
             self.throat_diameter, self.exit_diameter, self.throat_length,
             self.conv_half_angle, self.div_half_angle, self.nozzle_efficiency,
             self.discharge_coeff, self.cstar_eff,
@@ -337,6 +348,8 @@ class ParamPanel(QWidget):
             "At": math.pi / 4.0 * (d_throat * MM) ** 2,
             "epsilon": (d_exit / d_throat) ** 2,
             "vc_extra": vc_extra,
+            "igniter_mass": self.igniter_mass.value() * 1e-3,   # g -> kg
+            "igniter_burn_time": self.igniter_burn_time.value(),
             "cd": self.discharge_coeff.value(),
             "cstar_eff": self.cstar_eff.value(),
             "nozzle_eff": self.nozzle_efficiency.value(),

@@ -31,6 +31,10 @@
   ignition.py — new port shapes must go through it (or generalize ignition).
 - Fillets do NOT necessarily shrink Ab0 (+3% for the reference star); the
   physical check is early progressivity (dAb/dt) softening.
+- Igniter model: constant-rate mass source m_ig/t_ig while t < t_ig, added
+  ONLY to the ODE generation term (`m_gen_ode`); `self.m_gen` stays
+  grain-only. igniter_mass=0 is arithmetically identical to no igniter.
+  GUI default 3 g / 0.3 s -- baseline-CSV comparisons must set it to 0.
 
 ## Tests
 `test1/tests/test_star_geometry.py` — run after any grain_shapes change.
