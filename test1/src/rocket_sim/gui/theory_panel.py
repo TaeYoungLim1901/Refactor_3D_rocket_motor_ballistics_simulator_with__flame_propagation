@@ -11,6 +11,16 @@ from matplotlib.figure import Figure
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QScrollArea, QVBoxLayout, QWidget
 
+
+class _StaticCanvas(FigureCanvasQTAgg):
+    """Read-only canvas: matplotlib's canvas normally consumes wheel events
+    (its own scroll_event machinery), which starves the enclosing
+    QScrollArea -- so the mouse wheel wouldn't scroll the page. Content here
+    is static, so ignore() hands the event up to the scroll area."""
+
+    def wheelEvent(self, event):
+        event.ignore()
+
 # (style, text): style is "h" heading, "e" displayed equation, "b" body text.
 _CONTENT = [
     ("h", "1. Sign Convention & Core Assumptions"),
@@ -96,7 +106,7 @@ class TheoryPanel(QWidget):
             fig.text(x, y, text, **kwargs)
             y -= _LINE_H[style] / height_in
 
-        canvas = FigureCanvasQTAgg(fig)
+        canvas = _StaticCanvas(fig)
         canvas.setFixedSize(860, int(height_in * 100))
         scroll = QScrollArea()
         scroll.setWidget(canvas)
