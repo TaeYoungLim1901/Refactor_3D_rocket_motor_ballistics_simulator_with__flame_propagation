@@ -14,15 +14,16 @@ from rocket_sim import geometry, grain_shapes, ignition, levelset, paths
 
 
 def build_params(shape, outer_radius, core_or_inner_radius, length,
-                  star_points, point_depth):
+                  star_points, point_radius, fillet_radius=0.0):
     if shape == "bates":
         return grain_shapes.BatesGrainParams(
             outer_radius=outer_radius, core_radius=core_or_inner_radius, length=length,
         )
     elif shape == "star":
         return grain_shapes.StarGrainParams(
-            outer_radius=outer_radius, inner_radius=core_or_inner_radius,
-            point_depth=point_depth, star_points=star_points, length=length,
+            outer_radius=outer_radius, core_radius=core_or_inner_radius,
+            point_radius=point_radius, star_points=star_points,
+            fillet_radius=fillet_radius, length=length,
         )
     raise ValueError(f"unknown shape: {shape!r}")
 
@@ -30,7 +31,7 @@ def build_params(shape, outer_radius, core_or_inner_radius, length,
 def run(args):
     params = build_params(
         args.shape, args.outer_radius, args.core_radius, args.length,
-        args.star_points, args.point_depth,
+        args.star_points, args.point_radius, args.fillet_radius,
     )
     grid = geometry.make_grid(args.outer_radius, args.length, args.resolution,
                                args.resolution, args.resolution)
@@ -83,10 +84,13 @@ def main():
                          help="flame-spread velocity, m/s")
     parser.add_argument("--outer-radius", type=float, default=0.03, help="meters")
     parser.add_argument("--core-radius", type=float, default=0.01,
-                         help="BATES core radius, or Star inner (root) radius, meters")
+                         help="BATES core radius, or Star valley (root) circle radius, meters")
     parser.add_argument("--length", type=float, default=0.10, help="meters")
     parser.add_argument("--star-points", type=int, default=5)
-    parser.add_argument("--point-depth", type=float, default=0.008, help="meters")
+    parser.add_argument("--point-radius", type=float, default=0.018,
+                         help="Star point tip circle radius, meters")
+    parser.add_argument("--fillet-radius", type=float, default=0.0,
+                         help="Star tip/valley fillet radius, meters")
     parser.add_argument("--resolution", type=int, default=48,
                          help="voxels per axis")
     parser.add_argument("--n-macro-steps", type=int, default=20)

@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from rocket_sim import geometry
-from rocket_sim.grain_shapes import BatesGrainParams, StarGrainParams
+from rocket_sim.grain_shapes import BatesGrainParams, StarGrainParams, validate_star_params
 
 MM = 1.0e-3
 
@@ -57,14 +57,16 @@ class ParamPanel(QWidget):
 
         self.star_stack = QWidget()
         star_form = QFormLayout(self.star_stack)
-        self.inner_diameter = _spin(1.0, 380.0, 16.0)
-        self.point_depth = _spin(0.5, 190.0, 10.0)
+        self.star_core_diameter = _spin(1.0, 380.0, 16.0)
+        self.star_point_diameter = _spin(1.0, 390.0, 36.0)
         self.star_points = QSpinBox()
         self.star_points.setRange(3, 12)
         self.star_points.setValue(5)
-        star_form.addRow("Core diameter (mm)", self.inner_diameter)
-        star_form.addRow("Point depth (mm)", self.point_depth)
-        star_form.addRow("Star points", self.star_points)
+        self.star_fillet_radius = _spin(0.0, 50.0, 0.0)
+        star_form.addRow("Core diameter (mm)", self.star_core_diameter)
+        star_form.addRow("Star point diameter (mm)", self.star_point_diameter)
+        star_form.addRow("Number of points", self.star_points)
+        star_form.addRow("Fillet radius (mm)", self.star_fillet_radius)
 
         self.shape_stack = QStackedWidget()
         self.shape_stack.addWidget(self.bates_stack)
@@ -181,8 +183,9 @@ class ParamPanel(QWidget):
         self._config_widgets = []
         self._watch(
             self.shape_combo, self.ignition_mode_combo, self.star_points,
-            self.outer_diameter, self.length, self.core_diameter, self.inner_diameter,
-            self.point_depth, self.ignition_height_pct,
+            self.outer_diameter, self.length, self.core_diameter,
+            self.star_core_diameter, self.star_point_diameter,
+            self.star_fillet_radius, self.ignition_height_pct,
             self.throat_diameter, self.exit_diameter, self.throat_length,
             self.conv_half_angle, self.div_half_angle, self.nozzle_efficiency,
             self.discharge_coeff, self.cstar_eff,
@@ -296,11 +299,17 @@ class ParamPanel(QWidget):
         else:
             params = StarGrainParams(
                 outer_radius=outer_radius,
-                inner_radius=self.inner_diameter.value() * MM / 2.0,
-                point_depth=self.point_depth.value() * MM,
+                core_radius=self.star_core_diameter.value() * MM / 2.0,
+                point_radius=self.star_point_diameter.value() * MM / 2.0,
                 star_points=self.star_points.value(),
+                fillet_radius=self.star_fillet_radius.value() * MM,
                 length=grain_length,
             )
+            try:
+                validate_star_params(params)
+            except ValueError as exc:
+                QMessageBox.warning(self, "Invalid star grain", str(exc))
+                return None
         return {
             "shape": shape,
             "params": params,

@@ -78,14 +78,14 @@ def build_plotter():
 
 
 def _live_snapshots(shape, ignition_height_pct, resolution, n_steps, dt_macro, fixed_r_m_s,
-                     outer_radius, core_or_inner_radius, length, star_points, point_depth,
-                     v_flame=ignition.V_FLAME_SPREAD):
+                     outer_radius, core_or_inner_radius, length, star_points, point_radius,
+                     fillet_radius=0.0, v_flame=ignition.V_FLAME_SPREAD):
     """Fixed-rate demo mode: not ballistics-coupled (no quasi-1D/erosive
     burning), but still gated by the dynamic ignition/flame-spread field so
     this standalone viewer also demonstrates requirement 1's propagation,
     not just a static burnback shape."""
     params = build_params(shape, outer_radius, core_or_inner_radius, length,
-                           star_points, point_depth)
+                           star_points, point_radius, fillet_radius)
     grid = geometry.make_grid(outer_radius, length, resolution, resolution, resolution)
     x2d, y2d = grid.meshgrid_2d()
     phi = grain_shapes.build_grain_sdf(shape, params, x2d, y2d, grid.z)
@@ -118,13 +118,13 @@ def _snapshots_from_dir(snapshot_dir):
 def run_interactive_viewer(shape="bates", ignition_height_pct=0.0, resolution=48,
                             n_steps=30, dt_macro=0.1, fixed_r_m_s=0.003,
                             outer_radius=0.03, core_or_inner_radius=0.01, length=0.10,
-                            star_points=5, point_depth=0.008,
+                            star_points=5, point_radius=0.018, fillet_radius=0.0,
                             mode="live", snapshot_dir=None, v_flame=ignition.V_FLAME_SPREAD):
     if mode == "live":
         grid, snapshots = _live_snapshots(
             shape, ignition_height_pct, resolution, n_steps, dt_macro, fixed_r_m_s,
-            outer_radius, core_or_inner_radius, length, star_points, point_depth,
-            v_flame=v_flame,
+            outer_radius, core_or_inner_radius, length, star_points, point_radius,
+            fillet_radius=fillet_radius, v_flame=v_flame,
         )
     elif mode == "from-snapshots":
         grid, snapshots = _snapshots_from_dir(snapshot_dir)
@@ -176,10 +176,13 @@ def main():
                          help="axial ignition seed location, 0-100 percent of length")
     parser.add_argument("--outer-radius", type=float, default=0.03, help="meters")
     parser.add_argument("--core-radius", type=float, default=0.01,
-                         help="BATES core radius, or Star inner (root) radius, meters")
+                         help="BATES core radius, or Star valley (root) circle radius, meters")
     parser.add_argument("--length", type=float, default=0.10, help="meters")
     parser.add_argument("--star-points", type=int, default=5)
-    parser.add_argument("--point-depth", type=float, default=0.008, help="meters")
+    parser.add_argument("--point-radius", type=float, default=0.018,
+                         help="Star point tip circle radius, meters")
+    parser.add_argument("--fillet-radius", type=float, default=0.0,
+                         help="Star tip/valley fillet radius, meters")
     parser.add_argument("--resolution", type=int, default=48, help="voxels per axis")
     parser.add_argument("--n-steps", type=int, default=30)
     parser.add_argument("--dt-macro", type=float, default=0.1, help="seconds")
@@ -196,7 +199,8 @@ def main():
         shape=args.shape, ignition_height_pct=args.ignition_height_pct, resolution=args.resolution,
         n_steps=args.n_steps, dt_macro=args.dt_macro, fixed_r_m_s=args.fixed_r_m_s,
         outer_radius=args.outer_radius, core_or_inner_radius=args.core_radius,
-        length=args.length, star_points=args.star_points, point_depth=args.point_depth,
+        length=args.length, star_points=args.star_points, point_radius=args.point_radius,
+        fillet_radius=args.fillet_radius,
         mode=args.mode, snapshot_dir=args.snapshot_dir, v_flame=args.v_flame,
     )
 
