@@ -12,12 +12,13 @@ a smooth, scrubbable animation. The Pc/F/Ab plots still update live every step
 """
 
 from PySide6.QtCore import QThread, QTimer, Qt, Signal
-from PySide6.QtWidgets import QMainWindow, QSplitter
+from PySide6.QtWidgets import QMainWindow, QSplitter, QTabWidget
 
 from rocket_sim import geometry
 from rocket_sim.gui.param_panel import ParamPanel
 from rocket_sim.gui.plot_panel import PlotPanel
 from rocket_sim.gui.sim_worker import SimWorker
+from rocket_sim.gui.stats_panel import StatsPanel
 from rocket_sim.gui.viz_panel import VizPanel
 
 STEP_RE_ARM_DELAY_MS = 10
@@ -35,16 +36,16 @@ class MainWindow(QMainWindow):
         self.param_panel = ParamPanel()
         self.viz_panel = VizPanel()
         self.plot_panel = PlotPanel()
+        self.stats_panel = StatsPanel()
 
-        right_splitter = QSplitter(Qt.Orientation.Vertical)
-        right_splitter.addWidget(self.viz_panel)
-        right_splitter.addWidget(self.plot_panel)
-        right_splitter.setStretchFactor(0, 3)
-        right_splitter.setStretchFactor(1, 1)
+        right_tabs = QTabWidget()
+        right_tabs.addTab(self.viz_panel, "3D View")
+        right_tabs.addTab(self.plot_panel, "Graphs")
+        right_tabs.addTab(self.stats_panel, "Motor Statistics")
 
         main_splitter = QSplitter(Qt.Orientation.Horizontal)
         main_splitter.addWidget(self.param_panel)
-        main_splitter.addWidget(right_splitter)
+        main_splitter.addWidget(right_tabs)
         main_splitter.setStretchFactor(0, 1)
         main_splitter.setStretchFactor(1, 3)
         self.setCentralWidget(main_splitter)
