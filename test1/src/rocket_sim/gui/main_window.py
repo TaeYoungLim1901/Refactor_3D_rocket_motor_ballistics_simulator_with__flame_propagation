@@ -1,4 +1,4 @@
-"""Main GUI window: param panel (left) + 3D view (right) + Pc/F/Ab plots (bottom).
+"""Main GUI window: four tabs -- Parameters / 3D View / Graphs / Motor Statistics.
 
 The simulation runs on a worker QThread. main_window uses a re-arm pattern
 (QTimer.singleShot scheduled from the step_done handler) rather than a raw
@@ -11,8 +11,8 @@ a smooth, scrubbable animation. The Pc/F/Ab plots still update live every step
 (they are cheap).
 """
 
-from PySide6.QtCore import QThread, QTimer, Qt, Signal
-from PySide6.QtWidgets import QMainWindow, QSplitter, QTabWidget
+from PySide6.QtCore import QThread, QTimer, Signal
+from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QTabWidget, QWidget
 
 from rocket_sim import geometry
 from rocket_sim.gui.param_panel import ParamPanel
@@ -38,17 +38,21 @@ class MainWindow(QMainWindow):
         self.plot_panel = PlotPanel()
         self.stats_panel = StatsPanel()
 
-        right_tabs = QTabWidget()
-        right_tabs.addTab(self.viz_panel, "3D View")
-        right_tabs.addTab(self.plot_panel, "Graphs")
-        right_tabs.addTab(self.stats_panel, "Motor Statistics")
+        # Parameters live in their own tab (4 tabs total, user request):
+        # fullscreen no longer buries the nozzle sketch in a squeezed side
+        # pane. The panel keeps a form-friendly width, left-aligned.
+        param_tab = QWidget()
+        param_layout = QHBoxLayout(param_tab)
+        self.param_panel.setMaximumWidth(520)
+        param_layout.addWidget(self.param_panel)
+        param_layout.addStretch(1)
 
-        main_splitter = QSplitter(Qt.Orientation.Horizontal)
-        main_splitter.addWidget(self.param_panel)
-        main_splitter.addWidget(right_tabs)
-        main_splitter.setStretchFactor(0, 1)
-        main_splitter.setStretchFactor(1, 3)
-        self.setCentralWidget(main_splitter)
+        tabs = QTabWidget()
+        tabs.addTab(param_tab, "Parameters")
+        tabs.addTab(self.viz_panel, "3D View")
+        tabs.addTab(self.plot_panel, "Graphs")
+        tabs.addTab(self.stats_panel, "Motor Statistics")
+        self.setCentralWidget(tabs)
 
         self._thread = QThread()
         self._worker = SimWorker()

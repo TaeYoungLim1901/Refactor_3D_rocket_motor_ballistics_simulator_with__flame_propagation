@@ -221,26 +221,39 @@ class ParamPanel(QWidget):
         self.grid_dims_label.setText(text)
 
     def _redraw_nozzle_profile(self):
-        """Meridional (r-x) nozzle section: chamber wall -> convergent cone
-        (conv half angle) -> throat cylinder (throat_length) -> divergent
-        cone (div half angle) -> exit. Cone lengths follow from the radii and
-        half angles: L = delta_R / tan(alpha)."""
-        r_ch = self.chamber_inner_diameter.value() / 2.0
+        """SCHEMATIC meridional nozzle sketch -- deliberately not to scale.
+
+        Purpose (user request): a qualitative shape check, not a dimensioned
+        drawing. So: the throat is pinned at the horizontal center with a
+        fixed drawn half-gap of 1 unit (about two text lines on the 160 px
+        canvas), chamber/exit radii are compressed into a clamped 1.2-2.8x
+        band so extreme ratios can never shrink the throat out of view, and
+        only the convergence/divergence half angles are drawn true -- cone
+        lengths follow from the drawn radii and the true angles."""
         r_t = self.throat_diameter.value() / 2.0
         r_e = self.exit_diameter.value() / 2.0
-        l_t = self.throat_length.value()
+        r_ch = self.chamber_inner_diameter.value() / 2.0
         ax = self._nozzle_ax
         ax.clear()
-        ax.set_aspect("equal")
         ax.set_axis_off()
         if r_t < r_ch and r_t < r_e:  # geometrically drawable
-            l_conv = (r_ch - r_t) / math.tan(math.radians(self.conv_half_angle.value()))
-            l_div = (r_e - r_t) / math.tan(math.radians(self.div_half_angle.value()))
-            x = [0.0, l_conv, l_conv + l_t, l_conv + l_t + l_div]
-            r = [r_ch, r_t, r_t, r_e]
+            rd_ch = min(max(r_ch / r_t, 1.3), 2.8)
+            rd_e = min(max(r_e / r_t, 1.2), 2.8)
+            # drawn throat cylinder: proportional but bounded, 0 stays 0
+            ld_t = min(self.throat_length.value() / r_t, 2.0)
+            l_conv = (rd_ch - 1.0) / math.tan(math.radians(self.conv_half_angle.value()))
+            l_div = (rd_e - 1.0) / math.tan(math.radians(self.div_half_angle.value()))
+            x = [-ld_t / 2.0 - l_conv, -ld_t / 2.0, ld_t / 2.0, ld_t / 2.0 + l_div]
+            r = [rd_ch, 1.0, 1.0, rd_e]
             ax.plot(x, r, color="tab:blue")
             ax.plot(x, [-v for v in r], color="tab:blue")
             ax.axhline(0.0, color="gray", linewidth=0.6, linestyle="--")
+            # symmetric x-limits keep the throat visually centered no matter
+            # how asymmetric the cone lengths are
+            half = max(l_conv, l_div) + ld_t / 2.0
+            ax.set_xlim(-1.05 * half, 1.05 * half)
+            ax.set_ylim(-3.0, 3.0)
+            ax.set_aspect("equal")
         else:
             ax.text(0.5, 0.5, "invalid nozzle", ha="center", va="center",
                     transform=ax.transAxes)
