@@ -8,7 +8,11 @@ See docs/assumptions.md for the sourcing/rationale behind the values marked
 KNSB_RHO_P = 1841.0          # propellant density, kg/m^3
 KNSB_A_MM_S_MPA = 5.13       # burn rate coefficient, mm/s per MPa^n
 KNSB_N = 0.32                # burn rate pressure exponent
-KNSB_CSTAR = 870.0           # characteristic velocity, m/s
+KNSB_CSTAR = 870.0           # characteristic velocity, m/s (delivered; kept for
+                             # reference -- ballistics now models c* as
+                             # KNSB_CSTAR_EFF * c_star_ideal(gamma, R, T0))
+KNSB_CSTAR_EFF = 0.976       # eta_c* = 870 / 891.2 = c*_delivered / c*_ideal
+                             # (c*_ideal at gamma=1.13, R=200 J/kgK, T0=1600 K)
 
 # --- Literature-sourced constants (not in the original spec; see docs/assumptions.md) ---
 T0_CHAMBER = 1600.0          # combustion chamber temperature, K

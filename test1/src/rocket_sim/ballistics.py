@@ -17,6 +17,7 @@ Two Pc closure modes for the lumped ODE (see docs/assumptions.md):
                      docstring for the disambiguation.
 """
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -25,8 +26,8 @@ from scipy.ndimage import label
 
 from rocket_sim import burn_rate, geometry, grain_shapes, ignition, levelset, nozzle, quasi1d
 from rocket_sim.constants import (
-    GAMMA, IGNITION_PC, KNSB_A_MM_S_MPA, KNSB_CSTAR, KNSB_N, KNSB_RHO_P,
-    P_AMBIENT, R_GAS, T0_CHAMBER, V_FLAME_SPREAD,
+    GAMMA, IGNITION_PC, KNSB_A_MM_S_MPA, KNSB_CSTAR, KNSB_CSTAR_EFF, KNSB_N,
+    KNSB_RHO_P, P_AMBIENT, R_GAS, T0_CHAMBER, V_FLAME_SPREAD,
 )
 
 # Reinitialize phi (EDT-based signed-distance cleanup) once the front has
@@ -75,8 +76,22 @@ class ChamberState:
     pc: float
 
 
-def mass_flow_out(pc, At, c_star=KNSB_CSTAR):
-    return pc * At / c_star
+def c_star_ideal(gamma, r_gas, t0):
+    """Ideal characteristic velocity (openMotor propellant.py::getCStar):
+
+        c*_ideal = sqrt(gamma R T0) / (gamma sqrt((2/(gamma+1))^((gamma+1)/(gamma-1))))
+
+    At gamma=1.13, R=200, T0=1600 this gives ~891.2 m/s; the delivered value
+    is eta_c* times this (KNSB_CSTAR_EFF = 0.976 reproduces the historical
+    KNSB_CSTAR = 870 m/s)."""
+    return math.sqrt(gamma * r_gas * t0) / (
+        gamma * math.sqrt((2.0 / (gamma + 1.0)) ** ((gamma + 1.0) / (gamma - 1.0))))
+
+
+def mass_flow_out(pc, At, c_star=KNSB_CSTAR, cd=1.0):
+    """m_dot_out = Cd * Pc * At / c* (generalized with a discharge
+    coefficient; Cd = 1 preserves the original expression)."""
+    return cd * pc * At / c_star
 
 
 def mass_flow_gen(rho_p, ab, r):
@@ -84,8 +99,8 @@ def mass_flow_gen(rho_p, ab, r):
 
 
 def pressure_quasi_steady(ab, At, rho_p=KNSB_RHO_P, a=KNSB_A_MM_S_MPA,
-                           n=KNSB_N, c_star=KNSB_CSTAR):
-    """Closed-form quasi-steady Pc solving rho_p*Ab*r(Pc) = Pc*At/c_star,
+                           n=KNSB_N, c_star=KNSB_CSTAR, cd=1.0):
+    """Closed-form quasi-steady Pc solving rho_p*Ab*r(Pc) = Cd*Pc*At/c_star,
     using the burn-rate law's power-law form. Validation-only (see module
     docstring); the dynamic mode is the simulator's primary output. Whole-
     chamber and non-erosive by design -- a deliberately simpler reference
@@ -94,21 +109,21 @@ def pressure_quasi_steady(ab, At, rho_p=KNSB_RHO_P, a=KNSB_A_MM_S_MPA,
     if ab <= 0.0 or At <= 0.0:
         return 0.0
     a_prime = burn_rate.burn_rate_coefficient_si(a, n)
-    kn_term = rho_p * ab * a_prime * c_star / At
+    kn_term = rho_p * ab * a_prime * c_star / (cd * At)
     return kn_term ** (1.0 / (1.0 - n))
 
 
-def chamber_pressure_ode_rhs(t, y, m_gen_total, At, vc, c_star, r_gas, t0):
+def chamber_pressure_ode_rhs(t, y, m_gen_total, At, vc, c_star, r_gas, t0, cd=1.0):
     rho_c = max(y[0], 0.0)
     pc = rho_c * r_gas * t0
-    m_out = mass_flow_out(pc, At, c_star)
+    m_out = mass_flow_out(pc, At, c_star, cd)
     return [(m_gen_total - m_out) / vc]
 
 
 def integrate_ballistics_step(rho_c0, m_gen_total, ab, At, vc, dt, mode="dynamic",
                                rho_p=KNSB_RHO_P, c_star=KNSB_CSTAR,
                                r_gas=R_GAS, t0=T0_CHAMBER,
-                               a=KNSB_A_MM_S_MPA, n=KNSB_N):
+                               a=KNSB_A_MM_S_MPA, n=KNSB_N, cd=1.0):
     """Advance the chamber state by dt, holding ab/vc/m_gen_total fixed at
     their already-updated (post level-set-step) values for this substep.
 
@@ -120,7 +135,7 @@ def integrate_ballistics_step(rho_c0, m_gen_total, ab, At, vc, dt, mode="dynamic
     chamber algebraic formula.
     """
     if mode == "quasi_steady":
-        pc = pressure_quasi_steady(ab, At, rho_p=rho_p, a=a, n=n, c_star=c_star)
+        pc = pressure_quasi_steady(ab, At, rho_p=rho_p, a=a, n=n, c_star=c_star, cd=cd)
         rho_c = pc / (r_gas * t0)
         return ChamberState(rho_c=rho_c, pc=pc)
 
@@ -132,7 +147,7 @@ def integrate_ballistics_step(rho_c0, m_gen_total, ab, At, vc, dt, mode="dynamic
 
     sol = solve_ivp(
         chamber_pressure_ode_rhs, [0.0, dt], [rho_c0],
-        args=(m_gen_total, At, vc, c_star, r_gas, t0),
+        args=(m_gen_total, At, vc, c_star, r_gas, t0, cd),
         method="RK45", rtol=1e-6, atol=1e-9,
     )
     rho_c = max(float(sol.y[0, -1]), 0.0)
@@ -158,6 +173,10 @@ BURNOUT_UNBURNED_FRACTION = 0.02
 # ambient -- the ODE's exponential decay is asymptotic and never reaches
 # ambient exactly).
 BLOWDOWN_PC_STOP_RATIO = 1.01
+
+# Skin-friction loss on the thrust coefficient (openMotor motor.py::calcForce
+# uses this fixed constant; see plan §B.3).
+SKIN_LOSS = 0.99
 
 # --- Thermodynamic sliver failure (see SimulationState._consume_slivers) ---
 # A connected chunk of still-burnable propellant whose volume falls below
@@ -224,9 +243,10 @@ class SimulationState:
 
     def __init__(self, shape, params, grid, ignition_height_pct, At, epsilon,
                  mode="dynamic", p_amb=P_AMBIENT, gamma=GAMMA, rho_p=KNSB_RHO_P,
-                 c_star=KNSB_CSTAR, r_gas=R_GAS, t0=T0_CHAMBER,
+                 cstar_eff=None, r_gas=R_GAS, t0=T0_CHAMBER,
                  ignition_pc=IGNITION_PC, v_flame=V_FLAME_SPREAD,
-                 ignition_mode="partial", vc_extra=0.0):
+                 ignition_mode="partial", vc_extra=0.0, cd=1.0,
+                 nozzle_eff=1.0, div_angle_deg=0.0, throat_length=0.0):
         """ignition_mode: "partial" (default) -- the flame-spread model
         seeded at ignition_height_pct, per ignition.compute_ignition_time_
         field. "full_core" -- every surface ignites simultaneously at t=0
@@ -241,7 +261,16 @@ class SimulationState:
         self.p_amb = p_amb
         self.gamma = gamma
         self.rho_p = rho_p
-        self.c_star = c_star
+        # Delivered c* = eta_c* x c*_ideal(gamma, R, T0) (openMotor model,
+        # plan §B.1/B.4). The default eta = KNSB_CSTAR_EFF = 0.976 reproduces
+        # the historical KNSB_CSTAR = 870 m/s to within 0.02% (0.976 x
+        # 891.24 = 869.85).
+        eff = KNSB_CSTAR_EFF if cstar_eff is None else cstar_eff
+        self.c_star = eff * c_star_ideal(gamma, r_gas, t0)
+        self.cd = cd
+        self.nozzle_eff = nozzle_eff
+        self.div_angle_deg = div_angle_deg
+        self.throat_length = throat_length
         self.r_gas = r_gas
         self.t0 = t0
 
@@ -313,7 +342,19 @@ class SimulationState:
     def _update_thrust(self):
         if self.pc > self.p_amb:
             pe = nozzle.exit_pressure_ratio(self.epsilon, self.gamma) * self.pc
-            cf = nozzle.thrust_coefficient(self.pc, pe, self.p_amb, self.epsilon, self.gamma)
+            cf_ideal = nozzle.thrust_coefficient(self.pc, pe, self.p_amb, self.epsilon, self.gamma)
+            # openMotor loss chain (motor.py::calcForce, plan §B.3):
+            # divergence cosine loss, throat aspect-ratio loss, nozzle
+            # efficiency, and skin friction applied to Cf only (the additive
+            # (1 - skinLoss) term restores the momentum fraction unaffected
+            # by wall friction). Defaults (0 deg, 0 length, eta=1) give
+            # cf_adj = 0.99 * (0.99 * cf_ideal + 0.01) ~ 1.4% below ideal.
+            d_throat = math.sqrt(4.0 * self.At / math.pi)
+            aspect = self.throat_length / d_throat
+            throat_loss = 0.95 if aspect > 0.45 else 0.99 - 0.0333 * aspect
+            div_loss = (1.0 + math.cos(math.radians(self.div_angle_deg))) / 2.0
+            cf = div_loss * throat_loss * self.nozzle_eff * (
+                SKIN_LOSS * cf_ideal + (1.0 - SKIN_LOSS))
             # Clamped at 0: the simple isentropic Cf formula can go slightly
             # negative when pc is only just above p_amb (pe < p_amb for a
             # fixed expansion ratio sized for a much higher operating
@@ -351,15 +392,16 @@ class SimulationState:
         calling step() and recording until max_time or self.active is
         False, whatever increment self.t actually advanced by.
         """
-        tau = self.vc * self.c_star / max(self.r_gas * self.t0 * self.At, 1e-30)
+        tau = self.vc * self.c_star / max(self.r_gas * self.t0 * self.At * self.cd, 1e-30)
         dt = min(dt_macro, 0.2 * tau) if tau > 0.0 else dt_macro
         dt = max(dt, 1e-6)
 
         state = integrate_ballistics_step(
             self.rho_c, 0.0, 0.0, self.At, self.vc, dt, mode=self.mode,
-            rho_p=self.rho_p, c_star=self.c_star, r_gas=self.r_gas, t0=self.t0)
+            rho_p=self.rho_p, c_star=self.c_star, r_gas=self.r_gas, t0=self.t0,
+            cd=self.cd)
         self.rho_c, self.pc = state.rho_c, state.pc
-        self.m_out = mass_flow_out(self.pc, self.At, self.c_star)
+        self.m_out = mass_flow_out(self.pc, self.At, self.c_star, self.cd)
         self.m_gen = 0.0
         self.ab = 0.0
         self._update_thrust()
@@ -521,9 +563,10 @@ class SimulationState:
 
         state = integrate_ballistics_step(
             self.rho_c, m_gen, ab_new, self.At, vc, dt_macro, mode=self.mode,
-            rho_p=self.rho_p, c_star=self.c_star, r_gas=self.r_gas, t0=self.t0)
+            rho_p=self.rho_p, c_star=self.c_star, r_gas=self.r_gas, t0=self.t0,
+            cd=self.cd)
         self.rho_c, self.pc = state.rho_c, state.pc
-        m_out = mass_flow_out(self.pc, self.At, self.c_star)
+        m_out = mass_flow_out(self.pc, self.At, self.c_star, self.cd)
         self._update_thrust()
 
         self.t += dt_macro
@@ -538,16 +581,19 @@ class SimulationState:
 
 def run_simulation(shape, params, grid, ignition_height_pct, dt_macro, max_time,
                     At, epsilon, mode="dynamic", p_amb=P_AMBIENT, gamma=GAMMA,
-                    rho_p=KNSB_RHO_P, c_star=KNSB_CSTAR, r_gas=R_GAS,
+                    rho_p=KNSB_RHO_P, cstar_eff=None, r_gas=R_GAS,
                     t0=T0_CHAMBER, ignition_pc=IGNITION_PC, v_flame=V_FLAME_SPREAD,
-                    ignition_mode="partial", ab_zero_tol=1e-9):
+                    ignition_mode="partial", ab_zero_tol=1e-9, vc_extra=0.0,
+                    cd=1.0, nozzle_eff=1.0, div_angle_deg=0.0, throat_length=0.0):
     """Headless coupled macro-step driver. Stops when the grain is fully
     consumed (Ab ~ 0) or max_time is reached. See SimulationState for the
     per-step coupling logic (shared with the GUI's SimWorker)."""
     sim = SimulationState(shape, params, grid, ignition_height_pct, At, epsilon,
                            mode=mode, p_amb=p_amb, gamma=gamma, rho_p=rho_p,
-                           c_star=c_star, r_gas=r_gas, t0=t0, ignition_pc=ignition_pc,
-                           v_flame=v_flame, ignition_mode=ignition_mode)
+                           cstar_eff=cstar_eff, r_gas=r_gas, t0=t0, ignition_pc=ignition_pc,
+                           v_flame=v_flame, ignition_mode=ignition_mode,
+                           vc_extra=vc_extra, cd=cd, nozzle_eff=nozzle_eff,
+                           div_angle_deg=div_angle_deg, throat_length=throat_length)
 
     t_list = [sim.t]
     pc_list = [0.0]
