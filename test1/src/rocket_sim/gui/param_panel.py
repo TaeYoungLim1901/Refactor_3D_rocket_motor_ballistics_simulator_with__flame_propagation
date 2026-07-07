@@ -11,8 +11,9 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-    QMessageBox, QPushButton, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+    QLabel, QMessageBox, QPushButton, QSpinBox, QStackedWidget, QVBoxLayout,
+    QWidget,
 )
 
 from rocket_sim import geometry
@@ -21,13 +22,17 @@ from rocket_sim.grain_shapes import (
     BatesGrainParams,
     CGrainParams,
     DGrainParams,
+    DxfGrainParams,
     FinocylGrainParams,
     MoonGrainParams,
     RodTubeGrainParams,
     StarGrainParams,
     XCoreGrainParams,
+    core_boundary_polylines,
+    load_dxf_core_polygon,
     validate_cgrain_params,
     validate_dgrain_params,
+    validate_dxf_params,
     validate_finocyl_params,
     validate_moon_params,
     validate_rodtube_params,
@@ -45,6 +50,7 @@ _GRAIN_VALIDATORS = {
     "cgrain": validate_cgrain_params,
     "dgrain": validate_dgrain_params,
     "rodtube": validate_rodtube_params,
+    "dxf": validate_dxf_params,
 }
 
 MM = 1.0e-3
@@ -76,7 +82,7 @@ class ParamPanel(QWidget):
         self.shape_combo = QComboBox()
         self.shape_combo.addItems(
             ["bates", "star", "finocyl", "moon", "xcore",
-             "cgrain", "dgrain", "rodtube"])
+             "cgrain", "dgrain", "rodtube", "dxf"])
         grain_form.addRow("Shape", self.shape_combo)
 
         self.outer_diameter = _spin(2.0, 400.0, 60.0)
@@ -154,6 +160,17 @@ class ParamPanel(QWidget):
         rodtube_form.addRow("Rod diameter (mm)", self.rod_diameter)
         rodtube_form.addRow("Tube bore diameter (mm)", self.tube_bore_diameter)
 
+        # DXF core: the loaded polygon (meters, centered) is carved as the
+        # port. Stored on the panel; None until a file loads.
+        self._dxf_polygon = None
+        self.dxf_stack = QWidget()
+        dxf_form = QFormLayout(self.dxf_stack)
+        self.dxf_load_button = QPushButton("Load DXF core...")
+        self.dxf_status = QLabel("No DXF loaded")
+        self.dxf_load_button.clicked.connect(self._load_dxf)
+        dxf_form.addRow(self.dxf_load_button)
+        dxf_form.addRow(self.dxf_status)
+
         self.shape_stack = QStackedWidget()
         self.shape_stack.addWidget(self.bates_stack)
         self.shape_stack.addWidget(self.star_stack)
@@ -163,6 +180,7 @@ class ParamPanel(QWidget):
         self.shape_stack.addWidget(self.cgrain_stack)
         self.shape_stack.addWidget(self.dgrain_stack)
         self.shape_stack.addWidget(self.rodtube_stack)
+        self.shape_stack.addWidget(self.dxf_stack)
         grain_form.addRow(self.shape_stack)
         self.shape_combo.currentIndexChanged.connect(self.shape_stack.setCurrentIndex)
         self.shape_combo.currentTextChanged.connect(self._on_shape_changed)
@@ -190,6 +208,11 @@ class ParamPanel(QWidget):
         def _on_ignition_mode_changed(index):
             self.ignition_height_pct.setEnabled(self.ignition_mode_combo.itemData(index) == "partial")
         self.ignition_mode_combo.currentIndexChanged.connect(_on_ignition_mode_changed)
+
+        # Export the actual initial core outline (any shape) to CSV.
+        self.export_core_button = QPushButton("Export core outline (CSV)...")
+        self.export_core_button.clicked.connect(self._export_core)
+        grain_form.addRow(self.export_core_button)
 
         # Chamber envelope (Step 4): free volume beyond the grain envelope
         # slows pressurization/blowdown; must at least enclose the grain.
@@ -320,6 +343,48 @@ class ParamPanel(QWidget):
             idx = self.ignition_mode_combo.findData("full_core")
             self.ignition_mode_combo.setCurrentIndex(idx)
         self.ignition_mode_combo.setEnabled(not mask_only)
+
+    def _load_dxf(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load DXF core outline", "", "DXF files (*.dxf)")
+        if not path:
+            return
+        try:
+            poly = load_dxf_core_polygon(path)
+        except Exception as exc:  # noqa: BLE001 -- ezdxf raises many parse errors
+            QMessageBox.warning(self, "DXF load failed", str(exc))
+            return
+        self._dxf_polygon = poly
+        r_max = float(np.hypot(poly[:, 0], poly[:, 1]).max()) * 1e3
+        self.dxf_status.setText(
+            f"Loaded {len(poly)} pts, max radius {r_max:.1f} mm "
+            f"(set outer diameter > {2 * r_max:.0f} mm)")
+        self._mark_modified()
+
+    def _export_core(self):
+        cfg = self.get_config()   # validates; shows its own dialog on error
+        if cfg is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export core outline", "core_outline.csv", "CSV files (*.csv)")
+        if not path:
+            return
+        try:
+            polylines = core_boundary_polylines(
+                cfg["shape"], cfg["params"], cfg["voxel_size"])
+            rows = []
+            for i, pl in enumerate(polylines):
+                for x, y in pl:
+                    rows.append((i, x, y))
+            np.savetxt(path, np.array(rows), delimiter=",",
+                       header="loop_index,x_m,y_m", comments="",
+                       fmt=["%d", "%.9e", "%.9e"])
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Export failed", str(exc))
+            return
+        QMessageBox.information(
+            self, "Core exported",
+            f"Wrote {len(polylines)} boundary loop(s) to\n{path}")
 
     def _watch(self, *widgets):
         for w in widgets:
@@ -480,12 +545,22 @@ class ParamPanel(QWidget):
                 slot_offset=self.dgrain_slot_offset.value() * MM,
                 length=grain_length,
             )
-        else:  # rodtube
+        elif shape == "rodtube":
             params = RodTubeGrainParams(
                 outer_radius=outer_radius,
                 rod_radius=self.rod_diameter.value() * MM / 2.0,
                 core_radius=self.tube_bore_diameter.value() * MM / 2.0,
                 length=grain_length,
+            )
+        else:  # dxf
+            if self._dxf_polygon is None:
+                QMessageBox.warning(self, "No DXF loaded",
+                                    "Load a DXF core outline first.")
+                return None
+            params = DxfGrainParams(
+                outer_radius=outer_radius,
+                length=grain_length,
+                polygon=self._dxf_polygon,
             )
         validator = _GRAIN_VALIDATORS.get(shape)
         if validator is not None:

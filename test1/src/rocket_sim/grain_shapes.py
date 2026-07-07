@@ -180,7 +180,91 @@ class RodTubeGrainParams:
 # Ports that are NOT star-shaped about the motor axis: no r(theta) exists,
 # so the closed-form flame-spread ignition field does not apply -- these
 # shapes are full-core-ignition only until the Eikonal generalization.
-MASK_ONLY_SHAPES = frozenset({"cgrain", "dgrain", "rodtube"})
+MASK_ONLY_SHAPES = frozenset({"cgrain", "dgrain", "rodtube", "dxf"})
+
+
+@dataclass
+class DxfGrainParams:
+    """Arbitrary user-supplied core outline (from a DXF): the polygon
+    interior is carved out as the port. polygon is (N, 2) in meters,
+    already centered on the motor axis (see load_dxf_core_polygon)."""
+    outer_radius: float
+    length: float
+    polygon: np.ndarray
+
+
+def _polygon_area(poly):
+    """Signed shoelace area of an (N, 2) polygon."""
+    x, y = poly[:, 0], poly[:, 1]
+    return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
+
+
+def load_dxf_core_polygon(path, unit_scale=1e-3, circle_segments=180):
+    """Read the largest closed loop from a DXF as an (N, 2) core-boundary
+    polygon in meters, recentered so its bounding-box center is the motor
+    axis. unit_scale converts DXF drawing units to meters (default: the DXF
+    is in millimetres). LWPOLYLINE / POLYLINE / CIRCLE entities are read;
+    the largest by area wins (that is the outer core outline)."""
+    import ezdxf
+
+    msp = ezdxf.readfile(path).modelspace()
+    best = None  # (area, polygon)
+    for e in msp:
+        kind = e.dxftype()
+        pts = None
+        if kind == "LWPOLYLINE":
+            pts = [(p[0], p[1]) for p in e.get_points()]
+        elif kind == "POLYLINE":
+            pts = [(v.dxf.location.x, v.dxf.location.y) for v in e.vertices]
+        elif kind == "CIRCLE":
+            c, r = e.dxf.center, e.dxf.radius
+            ang = np.linspace(0.0, 2.0 * np.pi, circle_segments, endpoint=False)
+            pts = list(zip(c.x + r * np.cos(ang), c.y + r * np.sin(ang)))
+        if pts and len(pts) >= 3:
+            arr = np.asarray(pts, dtype=float)
+            area = abs(_polygon_area(arr))
+            if best is None or area > best[0]:
+                best = (area, arr)
+    if best is None:
+        raise ValueError(
+            "no closed polyline or circle found in the DXF "
+            "(supported entities: LWPOLYLINE, POLYLINE, CIRCLE)")
+    poly = best[1] * unit_scale
+    center = 0.5 * (poly.min(axis=0) + poly.max(axis=0))
+    return poly - center
+
+
+def validate_dxf_params(p):
+    if p.polygon is None or len(p.polygon) < 3:
+        raise ValueError("dxf: no core polygon loaded (need >= 3 vertices)")
+    r_max = float(np.hypot(p.polygon[:, 0], p.polygon[:, 1]).max())
+    if r_max >= p.outer_radius:
+        raise ValueError(
+            f"dxf: core outline (max radius {r_max * 1e3:.1f} mm) must fit "
+            f"inside the grain outer radius ({p.outer_radius * 1e3:.1f} mm)")
+
+
+def core_boundary_polylines(shape, params, voxel_size):
+    """Extract the phi=0 core boundary of the INITIAL cross-section as a list
+    of (M, 2) polylines in meters -- the actual voxelized core the simulator
+    starts from, for CSV export. Works for every shape via the shared 2D SDF
+    (no r(theta) assumption)."""
+    from skimage import measure
+
+    from rocket_sim import geometry
+
+    grid = geometry.make_grid_isotropic(params.outer_radius, params.length, voxel_size)
+    x2d, y2d = grid.meshgrid_2d()
+    mask = build_2d_cross_section_mask(shape, params, x2d, y2d)
+    phi2d = sdf_from_mask_2d(mask, grid.dx, grid.dy)
+    out = []
+    for c in measure.find_contours(phi2d, 0.0):
+        # find_contours returns (row, col) float indices into phi2d; row
+        # indexes x (grid.x), col indexes y (grid.y). Map back to meters.
+        xm = grid.x[0] + c[:, 0] * grid.dx
+        ym = grid.y[0] + c[:, 1] * grid.dy
+        out.append(np.column_stack([xm, ym]))
+    return out
 
 
 def validate_cgrain_params(p):
@@ -217,6 +301,12 @@ def _port_mask_2d(shape, params, x, y):
     elif shape == "rodtube":
         validate_rodtube_params(params)
         return (r > params.rod_radius) & (r < params.core_radius)
+    elif shape == "dxf":
+        validate_dxf_params(params)
+        from matplotlib.path import Path
+        inside = Path(params.polygon).contains_points(
+            np.column_stack([x.ravel(), y.ravel()])).reshape(x.shape)
+        return inside & (r <= params.outer_radius)
     raise ValueError(f"not a mask-only shape: {shape!r}")
 
 

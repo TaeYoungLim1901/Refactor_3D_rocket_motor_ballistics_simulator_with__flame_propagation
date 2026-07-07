@@ -47,6 +47,16 @@
   sub-cell-accurate reinit (research-grade, touches the frozen levelset
   kernels). Backlogged.
 
+## Grain shapes
+- Star-shaped-about-axis (bates, star, finocyl, moon, xcore): implemented via
+  `core_boundary_radius` (r(theta)); shared with ignition.py.
+- MASK_ONLY_SHAPES (cgrain, dgrain, rodtube, dxf): no r(theta) — built as a
+  direct 2D mask in `_port_mask_2d`; `core_boundary_radius` RAISES for these.
+  Full-core ignition only (GUI forces+locks it). dxf carries a polygon
+  (meters, recentered) loaded by `load_dxf_core_polygon` (ezdxf; lazy import).
+- `core_boundary_polylines(shape, params, voxel)` extracts the phi=0 initial
+  core outline for any shape (skimage find_contours) -- used by CSV export.
+
 ## Tests
-`test1/tests/test_star_geometry.py` — run after any grain_shapes change.
-Regression baseline: `test1/motor_data.csv` (see test1/CLAUDE.md).
+`test1/tests/test_star_geometry.py`, `test_new_grains.py`, `test_mask_grains.py`
+— run after any grain_shapes change. Regression baseline: `test1/motor_data.csv`.
