@@ -315,6 +315,12 @@ class SimulationState:
         inside_od = (x2d**2 + y2d**2) <= params.outer_radius**2
         self.m_prop = rho_p * grid.voxel_volume * float(
             np.count_nonzero((self.phi > 0.0) & inside_od[:, :, None]))
+        # Initial aft-end port area (stats panel: port/throat ratio). The
+        # slice index backs off one cell from z = length so it can never
+        # land in the beyond-the-cap gas sliver (full-plane phi < 0).
+        z_aft = max(0, min(grid.nz - 1, int(round(params.length / grid.dz)) - 1))
+        self.port_area_initial = float(
+            geometry.compute_port_area_profile(self.phi, grid.dx, grid.dy)[z_aft])
         self.thrust = 0.0
         self.m_gen = 0.0
         self.m_out = 0.0

@@ -49,6 +49,8 @@ class SimWorker(QObject):
             "active": True,
             "burned_out": False,
             "m_prop": self.sim.m_prop,
+            "port_area0": self.sim.port_area_initial,
+            "g_max": 0.0,
         })
 
     @Slot()
@@ -64,6 +66,10 @@ class SimWorker(QObject):
             "phi": self.sim.phi,
             "active": active,
             "m_prop": self.sim.m_prop,
+            "port_area0": self.sim.port_area_initial,
+            # peak local port mass flux this step (quasi-1D G profile), for
+            # the stats panel's peak-mass-flux metric
+            "g_max": float(self.sim.g_profile.max()),
             # burnout flag drives the frame cache: phi is static during the
             # post-burnout blowdown, so main_window stops caching duplicate
             # frames once this goes True (see MainWindow._on_step_done).

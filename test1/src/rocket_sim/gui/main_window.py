@@ -11,6 +11,8 @@ a smooth, scrubbable animation. The Pc/F/Ab plots still update live every step
 (they are cheap).
 """
 
+import math
+
 from PySide6.QtCore import QThread, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QTabWidget, QWidget
 
@@ -19,6 +21,7 @@ from rocket_sim.gui.param_panel import ParamPanel
 from rocket_sim.gui.plot_panel import PlotPanel
 from rocket_sim.gui.sim_worker import SimWorker
 from rocket_sim.gui.stats_panel import StatsPanel
+from rocket_sim.gui.theory_panel import TheoryPanel
 from rocket_sim.gui.viz_panel import VizPanel
 
 STEP_RE_ARM_DELAY_MS = 10
@@ -46,11 +49,14 @@ class MainWindow(QMainWindow):
         param_layout.addWidget(self.param_panel)
         param_layout.addStretch(1)
 
+        self.theory_panel = TheoryPanel()
+
         tabs = QTabWidget()
         tabs.addTab(param_tab, "Parameters")
         tabs.addTab(self.viz_panel, "3D View")
         tabs.addTab(self.plot_panel, "Graphs")
         tabs.addTab(self.stats_panel, "Motor Statistics")
+        tabs.addTab(self.theory_panel, "Theory")
         self.setCentralWidget(tabs)
 
         self._thread = QThread()
@@ -75,6 +81,8 @@ class MainWindow(QMainWindow):
         # Kept separate from PlotPanel's lists, which store display-converted
         # values (MPa, cm^2).
         self._history = {"t": [], "pc": [], "thrust": [], "ab": []}
+        self._g_peak = 0.0
+        self._stats_meta = None
 
     def _configure(self):
         """Returns True on success, False if the params failed validation
@@ -90,10 +98,22 @@ class MainWindow(QMainWindow):
         )
         self.viz_panel.set_grid(grid, outer_radius=cfg["params"].outer_radius)
         self.plot_panel.reset()
+        self.plot_panel.set_throat_area(cfg["At"])
         self.stats_panel.clear()
         self._max_time = cfg["max_time"]
         self._cached_burnout = False
         self._history = {"t": [], "pc": [], "thrust": [], "ab": []}
+        self._g_peak = 0.0
+        # Static config facts the stats panel needs alongside the history
+        # (chamber volume = grain envelope + extra free volume, both known
+        # exactly at configure time).
+        p = cfg["params"]
+        self._stats_meta = {
+            "at": cfg["At"],
+            "epsilon": cfg["epsilon"],
+            "grain_length": p.length,
+            "chamber_volume": cfg["vc_extra"] + math.pi * p.outer_radius**2 * p.length,
+        }
 
         worker_cfg = dict(cfg)
         worker_cfg["grid"] = grid
@@ -127,6 +147,8 @@ class MainWindow(QMainWindow):
         self._step_count = 0
         self._cached_burnout = False
         self._history = {"t": [], "pc": [], "thrust": [], "ab": []}
+        self._g_peak = 0.0
+        self._stats_meta = None
         self.plot_panel.reset()
         self.viz_panel.clear()
         self.stats_panel.clear()
@@ -140,6 +162,7 @@ class MainWindow(QMainWindow):
         self.plot_panel.append(result["t"], result["pc"], result["thrust"], result["ab"])
         for key in ("t", "pc", "thrust", "ab"):
             self._history[key].append(result[key])
+        self._g_peak = max(self._g_peak, result.get("g_max", 0.0))
 
         # Cache the geometry, do NOT render it (compute/visualise decoupling).
         # phi is static through the post-burnout blowdown tail, so cache only
@@ -158,7 +181,11 @@ class MainWindow(QMainWindow):
             self._running = False
             # Build the scrubbable, exportable playback from the cached frames.
             self.viz_panel.build_playback()
-            self.stats_panel.update_stats(self._history, m_prop=result.get("m_prop"))
+            meta = dict(self._stats_meta or {})
+            meta["port_area0"] = result.get("port_area0")
+            meta["g_peak"] = self._g_peak
+            self.stats_panel.update_stats(
+                self._history, m_prop=result.get("m_prop"), meta=meta)
             return
         if self._running:
             QTimer.singleShot(STEP_RE_ARM_DELAY_MS, self._request_step)
