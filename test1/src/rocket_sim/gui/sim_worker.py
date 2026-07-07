@@ -26,6 +26,11 @@ class SimWorker(QObject):
             mode=config.get("mode", "dynamic"),
             ignition_mode=config.get("ignition_mode", "partial"),
             vc_extra=config.get("vc_extra", 0.0),
+            cd=config.get("cd", 1.0),
+            cstar_eff=config.get("cstar_eff", None),
+            nozzle_eff=config.get("nozzle_eff", 1.0),
+            div_angle_deg=config.get("div_angle_deg", 0.0),
+            throat_length=config.get("throat_length", 0.0),
         )
         self.dt_macro = config["dt_macro"]
 

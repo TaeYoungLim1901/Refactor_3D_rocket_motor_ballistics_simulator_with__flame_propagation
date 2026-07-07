@@ -7,6 +7,8 @@ dataclasses stay radius-based (plan Step 4).
 
 import math
 
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.figure import Figure
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QLabel, QMessageBox,
@@ -96,12 +98,37 @@ class ParamPanel(QWidget):
         chamber_form.addRow("Length (mm)", self.chamber_length)
         outer_layout.addWidget(chamber_group)
 
+        # Nozzle geometry + efficiency knobs (Step 6). Defaults are chosen to
+        # be equivalent to the old At = 30 mm^2 / epsilon = 6 inputs:
+        # Dt = sqrt(4*30/pi) = 6.18 mm, De = Dt*sqrt(6) = 15.14 mm.
         nozzle_group = QGroupBox("Nozzle")
         nozzle_form = QFormLayout(nozzle_group)
-        self.throat_area = _spin(1.0, 500.0, 30.0)
-        self.expansion_ratio = _spin(1.5, 20.0, 6.0)
-        nozzle_form.addRow("Throat area (mm^2)", self.throat_area)
-        nozzle_form.addRow("Expansion ratio", self.expansion_ratio)
+        self.throat_diameter = _spin(1.0, 100.0, 6.18)
+        self.exit_diameter = _spin(1.0, 300.0, 15.14)
+        self.throat_length = _spin(0.0, 100.0, 0.0)
+        self.conv_half_angle = _spin(10.0, 80.0, 45.0, decimals=1)
+        self.div_half_angle = _spin(1.0, 45.0, 12.0, decimals=1)
+        self.nozzle_efficiency = _spin(0.50, 1.00, 1.00)
+        self.discharge_coeff = _spin(0.50, 1.20, 1.00)
+        self.cstar_eff = _spin(0.50, 1.00, 0.976, decimals=3)
+        nozzle_form.addRow("Throat diameter (mm)", self.throat_diameter)
+        nozzle_form.addRow("Exit diameter (mm)", self.exit_diameter)
+        nozzle_form.addRow("Throat length (mm)", self.throat_length)
+        nozzle_form.addRow("Convergence half angle (deg)", self.conv_half_angle)
+        nozzle_form.addRow("Divergence half angle (deg)", self.div_half_angle)
+        nozzle_form.addRow("Nozzle efficiency", self.nozzle_efficiency)
+        nozzle_form.addRow("Discharge coeff C_d", self.discharge_coeff)
+        nozzle_form.addRow("c* efficiency", self.cstar_eff)
+
+        # Live 2D meridional nozzle profile: convergent cone from the chamber
+        # wall to the throat, throat cylinder, divergent cone to the exit.
+        self._nozzle_fig = Figure(figsize=(3.0, 1.6))
+        self.nozzle_canvas = FigureCanvasQTAgg(self._nozzle_fig)
+        self.nozzle_canvas.setFixedHeight(160)
+        self._nozzle_ax = self._nozzle_fig.add_subplot(111)
+        self._nozzle_ax.set_aspect("equal")
+        self._nozzle_ax.set_axis_off()
+        nozzle_form.addRow(self.nozzle_canvas)
         outer_layout.addWidget(nozzle_group)
 
         sim_group = QGroupBox("Simulation")
@@ -129,6 +156,13 @@ class ParamPanel(QWidget):
             widget.valueChanged.connect(self._update_grid_readout)
         self._update_grid_readout()
 
+        # Nozzle/chamber dimensions drive the live meridional profile sketch.
+        for widget in (self.throat_diameter, self.exit_diameter, self.throat_length,
+                       self.conv_half_angle, self.div_half_angle,
+                       self.chamber_inner_diameter):
+            widget.valueChanged.connect(self._redraw_nozzle_profile)
+        self._redraw_nozzle_profile()
+
         self.start_button = QPushButton("Start")
         self.pause_button = QPushButton("Pause")
         self.reset_button = QPushButton("Reset")
@@ -148,8 +182,11 @@ class ParamPanel(QWidget):
         self._watch(
             self.shape_combo, self.ignition_mode_combo, self.star_points,
             self.outer_diameter, self.length, self.core_diameter, self.inner_diameter,
-            self.point_depth, self.ignition_height_pct, self.throat_area,
-            self.expansion_ratio, self.voxel_size, self.dt_macro, self.max_time,
+            self.point_depth, self.ignition_height_pct,
+            self.throat_diameter, self.exit_diameter, self.throat_length,
+            self.conv_half_angle, self.div_half_angle, self.nozzle_efficiency,
+            self.discharge_coeff, self.cstar_eff,
+            self.voxel_size, self.dt_macro, self.max_time,
             self.chamber_inner_diameter, self.chamber_length,
         )
 
@@ -183,10 +220,37 @@ class ParamPanel(QWidget):
             text += "  -- too large, increase voxel size"
         self.grid_dims_label.setText(text)
 
+    def _redraw_nozzle_profile(self):
+        """Meridional (r-x) nozzle section: chamber wall -> convergent cone
+        (conv half angle) -> throat cylinder (throat_length) -> divergent
+        cone (div half angle) -> exit. Cone lengths follow from the radii and
+        half angles: L = delta_R / tan(alpha)."""
+        r_ch = self.chamber_inner_diameter.value() / 2.0
+        r_t = self.throat_diameter.value() / 2.0
+        r_e = self.exit_diameter.value() / 2.0
+        l_t = self.throat_length.value()
+        ax = self._nozzle_ax
+        ax.clear()
+        ax.set_aspect("equal")
+        ax.set_axis_off()
+        if r_t < r_ch and r_t < r_e:  # geometrically drawable
+            l_conv = (r_ch - r_t) / math.tan(math.radians(self.conv_half_angle.value()))
+            l_div = (r_e - r_t) / math.tan(math.radians(self.div_half_angle.value()))
+            x = [0.0, l_conv, l_conv + l_t, l_conv + l_t + l_div]
+            r = [r_ch, r_t, r_t, r_e]
+            ax.plot(x, r, color="tab:blue")
+            ax.plot(x, [-v for v in r], color="tab:blue")
+            ax.axhline(0.0, color="gray", linewidth=0.6, linestyle="--")
+        else:
+            ax.text(0.5, 0.5, "invalid nozzle", ha="center", va="center",
+                    transform=ax.transAxes)
+        self.nozzle_canvas.draw_idle()
+
     def get_config(self):
         """Returns the worker config dict, or None (after a warning dialog)
-        if the chamber does not enclose the grain. Diameter widgets are
-        halved HERE, once -- the backend dataclasses stay radius-based."""
+        if the chamber does not enclose the grain or the nozzle geometry is
+        inconsistent. Diameter widgets are halved HERE, once -- the backend
+        dataclasses stay radius-based."""
         outer_radius = self.outer_diameter.value() * MM / 2.0
         grain_length = self.length.value() * MM
         chamber_d = self.chamber_inner_diameter.value() * MM
@@ -196,6 +260,13 @@ class ParamPanel(QWidget):
                 self, "Invalid chamber",
                 "Chamber must enclose the grain:\n"
                 "inner diameter >= grain outer diameter, length >= grain length.")
+            return None
+        d_throat = self.throat_diameter.value()
+        d_exit = self.exit_diameter.value()
+        if d_exit <= d_throat:
+            QMessageBox.warning(
+                self, "Invalid nozzle",
+                "Exit diameter must be larger than throat diameter.")
             return None
         # Chamber free volume beyond the grain envelope, m^3 (0 when the
         # chamber exactly hugs the grain -- preserves pre-Step-4 behavior).
@@ -225,7 +296,15 @@ class ParamPanel(QWidget):
             "voxel_size": self.voxel_size.value() * MM,
             "dt_macro": self.dt_macro.value(),
             "max_time": self.max_time.value(),
-            "At": self.throat_area.value() * MM * MM,
-            "epsilon": self.expansion_ratio.value(),
+            # Same backend keys as the old At/expansion-ratio inputs -- the
+            # ballistics/nozzle contract is unchanged, only the GUI now
+            # derives them from diameters.
+            "At": math.pi / 4.0 * (d_throat * MM) ** 2,
+            "epsilon": (d_exit / d_throat) ** 2,
             "vc_extra": vc_extra,
+            "cd": self.discharge_coeff.value(),
+            "cstar_eff": self.cstar_eff.value(),
+            "nozzle_eff": self.nozzle_efficiency.value(),
+            "div_angle_deg": self.div_half_angle.value(),
+            "throat_length": self.throat_length.value() * MM,
         }
