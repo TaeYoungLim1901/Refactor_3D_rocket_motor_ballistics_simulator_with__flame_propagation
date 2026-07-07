@@ -74,7 +74,11 @@ class MainWindow(QMainWindow):
         self._history = {"t": [], "pc": [], "thrust": [], "ab": []}
 
     def _configure(self):
+        """Returns True on success, False if the params failed validation
+        (get_config already showed the warning dialog)."""
         cfg = self.param_panel.get_config()
+        if cfg is None:
+            return False
         # Cubic-voxel grid derived from the target voxel edge length (dx == dy
         # == dz), not a single shared grid count -- see geometry.make_grid_
         # isotropic and param_panel's "Target voxel size" input.
@@ -92,11 +96,13 @@ class MainWindow(QMainWindow):
         worker_cfg["grid"] = grid
         self.configure_requested.emit(worker_cfg)
         self._configured = True
+        return True
 
     def start(self):
         if self.param_panel.is_modified() or not self._configured:
             self.reset()
-            self._configure()
+            if not self._configure():
+                return
             self.param_panel.clear_modified()
         self._running = True
         self._request_step()

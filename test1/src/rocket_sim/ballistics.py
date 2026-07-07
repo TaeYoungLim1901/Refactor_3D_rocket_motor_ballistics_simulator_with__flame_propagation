@@ -226,7 +226,7 @@ class SimulationState:
                  mode="dynamic", p_amb=P_AMBIENT, gamma=GAMMA, rho_p=KNSB_RHO_P,
                  c_star=KNSB_CSTAR, r_gas=R_GAS, t0=T0_CHAMBER,
                  ignition_pc=IGNITION_PC, v_flame=V_FLAME_SPREAD,
-                 ignition_mode="partial"):
+                 ignition_mode="partial", vc_extra=0.0):
         """ignition_mode: "partial" (default) -- the flame-spread model
         seeded at ignition_height_pct, per ignition.compute_ignition_time_
         field. "full_core" -- every surface ignites simultaneously at t=0
@@ -268,8 +268,15 @@ class SimulationState:
         combined_mask = self._combined_mask(self.t)
         self.ab = geometry.compute_burning_surface_area(
             self.phi, grid.dx, grid.dy, grid.dz, combined_mask)
-        self.vc = geometry.compute_free_volume(self.phi, grid.voxel_volume)
-        self._vc_initial = self.vc
+        v_port0 = geometry.compute_free_volume(self.phi, grid.voxel_volume)
+        # _vc_initial stays GRID-ONLY: it anchors the unburned-fraction
+        # burnout invariant against active_volume_total, which is likewise
+        # grid-based. vc_extra -- chamber free volume beyond the grain
+        # envelope (Step 4), a constant that lives outside the grid -- enters
+        # only the ODE gas volume self.vc, never the burnout bookkeeping.
+        self._vc_initial = v_port0
+        self.vc_extra = vc_extra
+        self.vc = v_port0 + vc_extra
         # Loaded propellant mass (for Isp in the GUI stats panel): voxel-count
         # the solid inside the OD cylinder. NOT pi*R_od^2*L - vc: the grid's z
         # extent can overshoot z=length by up to one voxel (see geometry.
@@ -457,7 +464,11 @@ class SimulationState:
             self.phi, self.grid.dx, self.grid.dy, self.grid.dz, combined_mask)
 
         unburned_initial = self.active_volume_total - self._vc_initial
-        unburned_now = self.active_volume_total - self.vc
+        # self.vc includes vc_extra (constant chamber volume outside the
+        # grid); strip it so the fraction compares grid volumes to grid
+        # volumes -- otherwise a large chamber drives unburned_fraction
+        # negative and forces instant spurious burnout.
+        unburned_now = self.active_volume_total - (self.vc - self.vc_extra)
         unburned_fraction = (unburned_now / unburned_initial) if unburned_initial > 0.0 else 0.0
 
         if ab <= ab_zero_tol or unburned_fraction <= BURNOUT_UNBURNED_FRACTION:
@@ -492,7 +503,7 @@ class SimulationState:
         # blowdown, d(rho_c*Vc)/dt = -m_out. See _consume_slivers.
         self._consume_slivers()
 
-        vc = geometry.compute_free_volume(self.phi, self.grid.voxel_volume)
+        vc = geometry.compute_free_volume(self.phi, self.grid.voxel_volume) + self.vc_extra
         combined_mask_new = self._combined_mask(self.t + dt_macro)
         ab_new, pb_profile_new = geometry.compute_burning_surface_profile(
             self.phi, self.grid.dx, self.grid.dy, self.grid.dz, combined_mask_new)

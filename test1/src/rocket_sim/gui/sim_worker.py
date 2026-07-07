@@ -25,6 +25,7 @@ class SimWorker(QObject):
             config["ignition_height_pct"], config["At"], config["epsilon"],
             mode=config.get("mode", "dynamic"),
             ignition_mode=config.get("ignition_mode", "partial"),
+            vc_extra=config.get("vc_extra", 0.0),
         )
         self.dt_macro = config["dt_macro"]
 

@@ -1,9 +1,16 @@
-"""Left panel: chamber/grain/nozzle parameters and ignition-region selector."""
+"""Left panel: chamber/grain/nozzle parameters and ignition-region selector.
+
+All bore/OD inputs are DIAMETERS (mm), the convention every motor drawing
+uses; get_config() halves them once at the GUI boundary -- the backend
+dataclasses stay radius-based (plan Step 4).
+"""
+
+import math
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QLabel, QPushButton,
-    QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QLabel, QMessageBox,
+    QPushButton, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from rocket_sim import geometry
@@ -36,24 +43,24 @@ class ParamPanel(QWidget):
         self.shape_combo.addItems(["bates", "star"])
         grain_form.addRow("Shape", self.shape_combo)
 
-        self.outer_radius = _spin(1.0, 200.0, 30.0)
+        self.outer_diameter = _spin(2.0, 400.0, 60.0)
         self.length = _spin(1.0, 500.0, 100.0)
-        grain_form.addRow("Outer radius (mm)", self.outer_radius)
+        grain_form.addRow("Outer diameter (mm)", self.outer_diameter)
         grain_form.addRow("Length (mm)", self.length)
 
         self.bates_stack = QWidget()
         bates_form = QFormLayout(self.bates_stack)
-        self.core_radius = _spin(0.5, 190.0, 10.0)
-        bates_form.addRow("Core radius (mm)", self.core_radius)
+        self.core_diameter = _spin(1.0, 380.0, 20.0)
+        bates_form.addRow("Core diameter (mm)", self.core_diameter)
 
         self.star_stack = QWidget()
         star_form = QFormLayout(self.star_stack)
-        self.inner_radius = _spin(0.5, 190.0, 8.0)
+        self.inner_diameter = _spin(1.0, 380.0, 16.0)
         self.point_depth = _spin(0.5, 190.0, 10.0)
         self.star_points = QSpinBox()
         self.star_points.setRange(3, 12)
         self.star_points.setValue(5)
-        star_form.addRow("Inner (root) radius (mm)", self.inner_radius)
+        star_form.addRow("Core diameter (mm)", self.inner_diameter)
         star_form.addRow("Point depth (mm)", self.point_depth)
         star_form.addRow("Star points", self.star_points)
 
@@ -78,6 +85,16 @@ class ParamPanel(QWidget):
         self.ignition_mode_combo.currentIndexChanged.connect(_on_ignition_mode_changed)
 
         outer_layout.addWidget(grain_group)
+
+        # Chamber envelope (Step 4): free volume beyond the grain envelope
+        # slows pressurization/blowdown; must at least enclose the grain.
+        chamber_group = QGroupBox("Chamber")
+        chamber_form = QFormLayout(chamber_group)
+        self.chamber_inner_diameter = _spin(2.0, 500.0, 60.0)
+        self.chamber_length = _spin(1.0, 1000.0, 100.0)
+        chamber_form.addRow("Inner diameter (mm)", self.chamber_inner_diameter)
+        chamber_form.addRow("Length (mm)", self.chamber_length)
+        outer_layout.addWidget(chamber_group)
 
         nozzle_group = QGroupBox("Nozzle")
         nozzle_form = QFormLayout(nozzle_group)
@@ -108,7 +125,7 @@ class ParamPanel(QWidget):
         # Live "resulting grid" read-out so the user can see the Nx*Ny*Nz the
         # chosen voxel size implies (and whether it blows past the cell caps)
         # before committing to a run.
-        for widget in (self.outer_radius, self.length, self.voxel_size):
+        for widget in (self.outer_diameter, self.length, self.voxel_size):
             widget.valueChanged.connect(self._update_grid_readout)
         self._update_grid_readout()
 
@@ -130,9 +147,10 @@ class ParamPanel(QWidget):
         self._config_widgets = []
         self._watch(
             self.shape_combo, self.ignition_mode_combo, self.star_points,
-            self.outer_radius, self.length, self.core_radius, self.inner_radius,
+            self.outer_diameter, self.length, self.core_diameter, self.inner_diameter,
             self.point_depth, self.ignition_height_pct, self.throat_area,
             self.expansion_ratio, self.voxel_size, self.dt_macro, self.max_time,
+            self.chamber_inner_diameter, self.chamber_length,
         )
 
     def _watch(self, *widgets):
@@ -154,7 +172,7 @@ class ParamPanel(QWidget):
 
     def _update_grid_readout(self):
         nx, ny, nz = geometry.isotropic_grid_dims(
-            self.outer_radius.value() * MM, self.length.value() * MM,
+            self.outer_diameter.value() * MM / 2.0, self.length.value() * MM,
             self.voxel_size.value() * MM,
         )
         total = nx * ny * nz
@@ -166,20 +184,38 @@ class ParamPanel(QWidget):
         self.grid_dims_label.setText(text)
 
     def get_config(self):
+        """Returns the worker config dict, or None (after a warning dialog)
+        if the chamber does not enclose the grain. Diameter widgets are
+        halved HERE, once -- the backend dataclasses stay radius-based."""
+        outer_radius = self.outer_diameter.value() * MM / 2.0
+        grain_length = self.length.value() * MM
+        chamber_d = self.chamber_inner_diameter.value() * MM
+        chamber_l = self.chamber_length.value() * MM
+        if chamber_d < 2.0 * outer_radius or chamber_l < grain_length:
+            QMessageBox.warning(
+                self, "Invalid chamber",
+                "Chamber must enclose the grain:\n"
+                "inner diameter >= grain outer diameter, length >= grain length.")
+            return None
+        # Chamber free volume beyond the grain envelope, m^3 (0 when the
+        # chamber exactly hugs the grain -- preserves pre-Step-4 behavior).
+        vc_extra = (math.pi / 4.0 * chamber_d**2 * chamber_l
+                    - math.pi * outer_radius**2 * grain_length)
+
         shape = self.shape_combo.currentText()
         if shape == "bates":
             params = BatesGrainParams(
-                outer_radius=self.outer_radius.value() * MM,
-                core_radius=self.core_radius.value() * MM,
-                length=self.length.value() * MM,
+                outer_radius=outer_radius,
+                core_radius=self.core_diameter.value() * MM / 2.0,
+                length=grain_length,
             )
         else:
             params = StarGrainParams(
-                outer_radius=self.outer_radius.value() * MM,
-                inner_radius=self.inner_radius.value() * MM,
+                outer_radius=outer_radius,
+                inner_radius=self.inner_diameter.value() * MM / 2.0,
                 point_depth=self.point_depth.value() * MM,
                 star_points=self.star_points.value(),
-                length=self.length.value() * MM,
+                length=grain_length,
             )
         return {
             "shape": shape,
@@ -191,4 +227,5 @@ class ParamPanel(QWidget):
             "max_time": self.max_time.value(),
             "At": self.throat_area.value() * MM * MM,
             "epsilon": self.expansion_ratio.value(),
+            "vc_extra": vc_extra,
         }
