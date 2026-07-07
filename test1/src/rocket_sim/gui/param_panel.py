@@ -16,7 +16,26 @@ from PySide6.QtWidgets import (
 )
 
 from rocket_sim import geometry
-from rocket_sim.grain_shapes import BatesGrainParams, StarGrainParams, validate_star_params
+from rocket_sim.grain_shapes import (
+    BatesGrainParams,
+    FinocylGrainParams,
+    MoonGrainParams,
+    StarGrainParams,
+    XCoreGrainParams,
+    validate_finocyl_params,
+    validate_moon_params,
+    validate_star_params,
+    validate_xcore_params,
+)
+
+# get_config() runs the matching validator after building the params
+# dataclass; a ValueError becomes a warning dialog + aborted configure.
+_GRAIN_VALIDATORS = {
+    "star": validate_star_params,
+    "finocyl": validate_finocyl_params,
+    "moon": validate_moon_params,
+    "xcore": validate_xcore_params,
+}
 
 MM = 1.0e-3
 
@@ -45,7 +64,7 @@ class ParamPanel(QWidget):
         grain_form = QFormLayout(grain_group)
 
         self.shape_combo = QComboBox()
-        self.shape_combo.addItems(["bates", "star"])
+        self.shape_combo.addItems(["bates", "star", "finocyl", "moon", "xcore"])
         grain_form.addRow("Shape", self.shape_combo)
 
         self.outer_diameter = _spin(2.0, 400.0, 60.0)
@@ -71,9 +90,42 @@ class ParamPanel(QWidget):
         star_form.addRow("Number of points", self.star_points)
         star_form.addRow("Fillet radius (mm)", self.star_fillet_radius)
 
+        # openMotor-style parameter sets for the additional shapes (G1:
+        # star-shaped-about-the-axis ports; C/D/rod-tube/conical need the
+        # mask/ignition generalization and come later).
+        self.finocyl_stack = QWidget()
+        finocyl_form = QFormLayout(self.finocyl_stack)
+        self.fin_core_diameter = _spin(1.0, 380.0, 20.0)
+        self.fin_count = QSpinBox()
+        self.fin_count.setRange(1, 16)
+        self.fin_count.setValue(6)
+        self.fin_width = _spin(0.5, 100.0, 4.0)
+        self.fin_length = _spin(0.5, 190.0, 10.0)
+        finocyl_form.addRow("Core diameter (mm)", self.fin_core_diameter)
+        finocyl_form.addRow("Fin count", self.fin_count)
+        finocyl_form.addRow("Fin width (mm)", self.fin_width)
+        finocyl_form.addRow("Fin length (mm)", self.fin_length)
+
+        self.moon_stack = QWidget()
+        moon_form = QFormLayout(self.moon_stack)
+        self.moon_core_diameter = _spin(1.0, 380.0, 20.0)
+        self.moon_core_offset = _spin(0.0, 190.0, 4.0)
+        moon_form.addRow("Core diameter (mm)", self.moon_core_diameter)
+        moon_form.addRow("Core offset (mm)", self.moon_core_offset)
+
+        self.xcore_stack = QWidget()
+        xcore_form = QFormLayout(self.xcore_stack)
+        self.xcore_slot_width = _spin(0.5, 100.0, 8.0)
+        self.xcore_slot_length = _spin(1.0, 390.0, 40.0)
+        xcore_form.addRow("Slot width (mm)", self.xcore_slot_width)
+        xcore_form.addRow("Slot length (mm)", self.xcore_slot_length)
+
         self.shape_stack = QStackedWidget()
         self.shape_stack.addWidget(self.bates_stack)
         self.shape_stack.addWidget(self.star_stack)
+        self.shape_stack.addWidget(self.finocyl_stack)
+        self.shape_stack.addWidget(self.moon_stack)
+        self.shape_stack.addWidget(self.xcore_stack)
         grain_form.addRow(self.shape_stack)
         self.shape_combo.currentIndexChanged.connect(self.shape_stack.setCurrentIndex)
 
@@ -209,6 +261,9 @@ class ParamPanel(QWidget):
             self.outer_diameter, self.length, self.core_diameter,
             self.star_core_diameter, self.star_point_diameter,
             self.star_fillet_radius, self.ignition_height_pct,
+            self.fin_core_diameter, self.fin_count, self.fin_width, self.fin_length,
+            self.moon_core_diameter, self.moon_core_offset,
+            self.xcore_slot_width, self.xcore_slot_length,
             self.igniter_mass, self.igniter_burn_time,
             self.throat_diameter, self.exit_diameter, self.throat_length,
             self.conv_half_angle, self.div_half_angle, self.nozzle_efficiency,
@@ -308,6 +363,17 @@ class ParamPanel(QWidget):
                 self, "Invalid nozzle",
                 "Exit diameter must be larger than throat diameter.")
             return None
+        if self.igniter_mass.value() == 0.0:
+            # Non-blocking by design: ignition itself comes from the seed-
+            # pressure initial condition, so 0 g is the idealized impulse-
+            # igniter limit -- and the documented switch for regression
+            # comparisons against the pre-igniter baseline CSV.
+            QMessageBox.warning(
+                self, "No igniter charge",
+                "Igniter mass is 0: the run starts from an idealized seed-"
+                "pressure impulse with no sustained igniter flow.\n"
+                "Expect a deep startup pressure dip while the flame spreads.\n"
+                "(This setting is kept for regression comparisons.)")
         # Chamber free volume beyond the grain envelope, m^3 (0 when the
         # chamber exactly hugs the grain -- preserves pre-Step-4 behavior).
         vc_extra = (math.pi / 4.0 * chamber_d**2 * chamber_l
@@ -320,7 +386,7 @@ class ParamPanel(QWidget):
                 core_radius=self.core_diameter.value() * MM / 2.0,
                 length=grain_length,
             )
-        else:
+        elif shape == "star":
             params = StarGrainParams(
                 outer_radius=outer_radius,
                 core_radius=self.star_core_diameter.value() * MM / 2.0,
@@ -329,10 +395,35 @@ class ParamPanel(QWidget):
                 fillet_radius=self.star_fillet_radius.value() * MM,
                 length=grain_length,
             )
+        elif shape == "finocyl":
+            params = FinocylGrainParams(
+                outer_radius=outer_radius,
+                core_radius=self.fin_core_diameter.value() * MM / 2.0,
+                fin_count=self.fin_count.value(),
+                fin_width=self.fin_width.value() * MM,
+                fin_length=self.fin_length.value() * MM,
+                length=grain_length,
+            )
+        elif shape == "moon":
+            params = MoonGrainParams(
+                outer_radius=outer_radius,
+                core_radius=self.moon_core_diameter.value() * MM / 2.0,
+                core_offset=self.moon_core_offset.value() * MM,
+                length=grain_length,
+            )
+        else:  # xcore
+            params = XCoreGrainParams(
+                outer_radius=outer_radius,
+                slot_width=self.xcore_slot_width.value() * MM,
+                slot_length=self.xcore_slot_length.value() * MM,
+                length=grain_length,
+            )
+        validator = _GRAIN_VALIDATORS.get(shape)
+        if validator is not None:
             try:
-                validate_star_params(params)
+                validator(params)
             except ValueError as exc:
-                QMessageBox.warning(self, "Invalid star grain", str(exc))
+                QMessageBox.warning(self, f"Invalid {shape} grain", str(exc))
                 return None
         return {
             "shape": shape,

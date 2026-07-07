@@ -41,6 +41,113 @@ class StarGrainParams:
     length: float
 
 
+@dataclass
+class FinocylGrainParams:
+    """Circular core + N radial rectangular fin slots (openMotor Finocyl)."""
+    outer_radius: float
+    core_radius: float
+    fin_count: int
+    fin_width: float      # full slot width, m
+    fin_length: float     # radial slot length beyond the core surface, m
+    length: float
+
+
+@dataclass
+class MoonGrainParams:
+    """Off-center circular core (openMotor Moon Burner). This version
+    requires the motor axis to lie inside the core (offset < core radius):
+    the shared r(theta) ignition/mask pipeline assumes a port that is
+    star-shaped about the origin."""
+    outer_radius: float
+    core_radius: float
+    core_offset: float    # core center distance from the motor axis, m
+    length: float
+
+
+@dataclass
+class XCoreGrainParams:
+    """Two perpendicular through-slots forming a + (openMotor X Core)."""
+    outer_radius: float
+    slot_width: float     # full slot width, m
+    slot_length: float    # full tip-to-tip slot length, m
+    length: float
+
+
+def validate_finocyl_params(p):
+    if p.core_radius <= 0.0:
+        raise ValueError("finocyl: core radius must be > 0")
+    if p.fin_count < 1:
+        raise ValueError("finocyl: fin count must be >= 1")
+    if p.fin_width <= 0.0 or p.fin_length <= 0.0:
+        raise ValueError("finocyl: fin width and length must be > 0")
+    if p.fin_width / 2.0 >= p.core_radius:
+        raise ValueError("finocyl: fin half-width must be smaller than the core radius")
+    # farthest port point is the slot CORNER, hypot(tip, half-width), not the
+    # end-face radius
+    if math.hypot(p.core_radius + p.fin_length, p.fin_width / 2.0) >= p.outer_radius:
+        raise ValueError("finocyl: fin slot corners must stay inside the outer radius (web > 0)")
+
+
+def validate_moon_params(p):
+    if p.core_radius <= 0.0:
+        raise ValueError("moon: core radius must be > 0")
+    if p.core_offset < 0.0:
+        raise ValueError("moon: core offset must be >= 0")
+    if p.core_offset >= p.core_radius:
+        raise ValueError("moon: core offset must be smaller than the core radius "
+                         "(the motor axis must lie inside the core in this version)")
+    if p.core_offset + p.core_radius >= p.outer_radius:
+        raise ValueError("moon: core must stay inside the outer radius (web > 0)")
+
+
+def validate_xcore_params(p):
+    if p.slot_width <= 0.0:
+        raise ValueError("xcore: slot width must be > 0")
+    if p.slot_length <= p.slot_width:
+        raise ValueError("xcore: slot length must exceed slot width")
+    if math.hypot(p.slot_length / 2.0, p.slot_width / 2.0) >= p.outer_radius:
+        raise ValueError("xcore: slot corners must stay inside the outer radius (web > 0)")
+
+
+def _slot_arm_radius(u, tip, half_w):
+    """Boundary radius of a radial rectangular slot arm {0 <= x <= tip,
+    |y| <= half_w}, sampled at angle u >= 0 from the arm axis: the ray exits
+    through the end face (r = tip/cos u) while tan u <= half_w/tip, else
+    through the side wall (r = half_w/sin u). Vectorized; returns 0 where
+    the ray misses the arm entirely (u >= pi/2)."""
+    u = np.asarray(u, dtype=float)
+    c, s = np.cos(u), np.sin(u)
+    end_face = s * tip <= c * half_w
+    r = np.zeros_like(u)
+    np.divide(tip, c, out=r, where=end_face & (c > 0.0))
+    side = ~end_face & (s > 0.0)
+    np.divide(half_w, s, out=r, where=side)
+    return np.where(u < np.pi / 2.0, r, 0.0)
+
+
+def _finocyl_boundary_radius(p, theta):
+    beta = np.pi / p.fin_count
+    u = beta - np.abs(np.mod(theta, 2.0 * beta) - beta)   # angle to nearest fin axis
+    arm = _slot_arm_radius(u, p.core_radius + p.fin_length, p.fin_width / 2.0)
+    return np.maximum(p.core_radius, arm)
+
+
+def _moon_boundary_radius(p, theta):
+    d, rc = p.core_offset, p.core_radius
+    # far intersection of the ray with the offset circle (origin inside it)
+    return d * np.cos(theta) + np.sqrt(rc * rc - (d * np.sin(theta)) ** 2)
+
+
+def _xcore_boundary_radius(p, theta):
+    half_len, half_w = p.slot_length / 2.0, p.slot_width / 2.0
+    # fold to the first quadrant: u_x = angle to the x arm, u_y to the y arm
+    c, s = np.abs(np.cos(theta)), np.abs(np.sin(theta))
+    u_x = np.arctan2(s, c)
+    u_y = np.arctan2(c, s)
+    return np.maximum(_slot_arm_radius(u_x, half_len, half_w),
+                      _slot_arm_radius(u_y, half_len, half_w))
+
+
 def validate_star_params(p):
     """Raise ValueError for geometrically impossible star parameters."""
     if p.core_radius <= 0.0:
@@ -173,6 +280,15 @@ def core_boundary_radius(shape, params, theta):
         u = beta - np.abs(np.mod(theta, 2.0 * beta) - beta)
         r = _star_boundary_radius(params, np.atleast_1d(u).ravel().astype(float))
         return r.reshape(np.shape(u))
+    elif shape == "finocyl":
+        validate_finocyl_params(params)
+        return _finocyl_boundary_radius(params, theta)
+    elif shape == "moon":
+        validate_moon_params(params)
+        return _moon_boundary_radius(params, theta)
+    elif shape == "xcore":
+        validate_xcore_params(params)
+        return _xcore_boundary_radius(params, theta)
     else:
         raise ValueError(f"unknown grain shape: {shape!r}")
 
