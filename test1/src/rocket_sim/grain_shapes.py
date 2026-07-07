@@ -148,6 +148,78 @@ def _xcore_boundary_radius(p, theta):
                       _slot_arm_radius(u_y, half_len, half_w))
 
 
+@dataclass
+class CGrainParams:
+    """Circular grain with a straight slot to the case wall (openMotor C
+    Grain): port = {x >= slot_offset, |y| <= slot_width/2} within the OD."""
+    outer_radius: float
+    slot_width: float     # full slot width, m
+    slot_offset: float    # slot start distance from the axis, m (may be < 0)
+    length: float
+
+
+@dataclass
+class DGrainParams:
+    """Solid D cross-section (openMotor D Grain): the port is the circular
+    segment beyond a flat chord at slot_offset from the axis."""
+    outer_radius: float
+    slot_offset: float    # chord (flat face) distance from the axis, m
+    length: float
+
+
+@dataclass
+class RodTubeGrainParams:
+    """Rod and tube (openMotor): annular port between a center rod and the
+    tube bore; both rod OD and tube ID burn."""
+    outer_radius: float
+    rod_radius: float     # rod outer radius, m
+    core_radius: float    # tube inner (bore) radius, m
+    length: float
+
+
+# Ports that are NOT star-shaped about the motor axis: no r(theta) exists,
+# so the closed-form flame-spread ignition field does not apply -- these
+# shapes are full-core-ignition only until the Eikonal generalization.
+MASK_ONLY_SHAPES = frozenset({"cgrain", "dgrain", "rodtube"})
+
+
+def validate_cgrain_params(p):
+    if p.slot_width <= 0.0:
+        raise ValueError("cgrain: slot width must be > 0")
+    if p.slot_width / 2.0 >= p.outer_radius:
+        raise ValueError("cgrain: slot half-width must be smaller than the outer radius")
+    if abs(p.slot_offset) >= p.outer_radius:
+        raise ValueError("cgrain: slot offset must lie inside the outer radius")
+
+
+def validate_dgrain_params(p):
+    if not 0.0 < p.slot_offset < p.outer_radius:
+        raise ValueError("dgrain: flat-face offset must lie between the axis "
+                         "and the outer radius")
+
+
+def validate_rodtube_params(p):
+    if not 0.0 < p.rod_radius < p.core_radius < p.outer_radius:
+        raise ValueError("rodtube: need 0 < rod radius < bore radius < outer radius")
+
+
+def _port_mask_2d(shape, params, x, y):
+    """True where the initial port (gas) is, for the mask-only shapes."""
+    r = np.sqrt(x**2 + y**2)
+    if shape == "cgrain":
+        validate_cgrain_params(params)
+        return ((x >= params.slot_offset)
+                & (np.abs(y) <= params.slot_width / 2.0)
+                & (r <= params.outer_radius))
+    elif shape == "dgrain":
+        validate_dgrain_params(params)
+        return (x >= params.slot_offset) & (r <= params.outer_radius)
+    elif shape == "rodtube":
+        validate_rodtube_params(params)
+        return (r > params.rod_radius) & (r < params.core_radius)
+    raise ValueError(f"not a mask-only shape: {shape!r}")
+
+
 def validate_star_params(p):
     """Raise ValueError for geometrically impossible star parameters."""
     if p.core_radius <= 0.0:
@@ -270,6 +342,11 @@ def core_boundary_radius(shape, params, theta):
     """
     theta = np.asarray(theta, dtype=float)
 
+    if shape in MASK_ONLY_SHAPES:
+        raise ValueError(
+            f"{shape!r} port is not star-shaped about the motor axis -- no "
+            "r(theta) exists, so flame-spread (partial) ignition is "
+            "unsupported; use full-core ignition")
     if shape == "bates":
         return params.core_radius + 0.0 * theta
     elif shape == "star":
@@ -300,6 +377,12 @@ def build_2d_cross_section_mask(shape, params, x, y):
     params: BatesGrainParams or StarGrainParams
     x, y: 2D coordinate arrays (meters, meshgrid indexing="ij"), grain axis at x=y=0
     """
+    if shape in MASK_ONLY_SHAPES:
+        # Port built directly as a boolean mask (no r(theta) exists); the
+        # EDT below reconstructs the SDF from any mask, so the rest of the
+        # pipeline is shape-agnostic.
+        return ~_port_mask_2d(shape, params, x, y)
+
     r = np.sqrt(x**2 + y**2)
     theta = np.arctan2(y, x)
     core_mask = r <= core_boundary_radius(shape, params, theta)

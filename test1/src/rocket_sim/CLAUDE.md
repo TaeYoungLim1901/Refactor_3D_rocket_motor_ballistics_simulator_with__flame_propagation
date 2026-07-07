@@ -36,6 +36,17 @@
   grain-only. igniter_mass=0 is arithmetically identical to no igniter.
   GUI default 3 g / 0.3 s -- baseline-CSV comparisons must set it to 0.
 
+## Known limitations (documented, do not "fix" casually)
+- Late-burn Ab sawtooth on web-uniform shapes (worst: moon burner): when a
+  large surface reaches sub-voxel web thickness against the inhibited OD
+  shell simultaneously, EDT reinitialization makes the measured isosurface
+  flicker (+/-30 cm^2, +/-1 MPa over the last ~20% of the burn). Verified
+  resolution-INsensitive (1.0 -> 0.7 mm barely changes it) -- inherent to
+  sign-pattern-only reinit at coherent burnthrough, not a bug in the burn
+  logic. Integral quantities are barely affected. A real fix needs
+  sub-cell-accurate reinit (research-grade, touches the frozen levelset
+  kernels). Backlogged.
+
 ## Tests
 `test1/tests/test_star_geometry.py` — run after any grain_shapes change.
 Regression baseline: `test1/motor_data.csv` (see test1/CLAUDE.md).

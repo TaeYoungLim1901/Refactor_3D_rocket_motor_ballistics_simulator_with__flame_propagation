@@ -17,13 +17,20 @@ from PySide6.QtWidgets import (
 
 from rocket_sim import geometry
 from rocket_sim.grain_shapes import (
+    MASK_ONLY_SHAPES,
     BatesGrainParams,
+    CGrainParams,
+    DGrainParams,
     FinocylGrainParams,
     MoonGrainParams,
+    RodTubeGrainParams,
     StarGrainParams,
     XCoreGrainParams,
+    validate_cgrain_params,
+    validate_dgrain_params,
     validate_finocyl_params,
     validate_moon_params,
+    validate_rodtube_params,
     validate_star_params,
     validate_xcore_params,
 )
@@ -35,6 +42,9 @@ _GRAIN_VALIDATORS = {
     "finocyl": validate_finocyl_params,
     "moon": validate_moon_params,
     "xcore": validate_xcore_params,
+    "cgrain": validate_cgrain_params,
+    "dgrain": validate_dgrain_params,
+    "rodtube": validate_rodtube_params,
 }
 
 MM = 1.0e-3
@@ -64,7 +74,9 @@ class ParamPanel(QWidget):
         grain_form = QFormLayout(grain_group)
 
         self.shape_combo = QComboBox()
-        self.shape_combo.addItems(["bates", "star", "finocyl", "moon", "xcore"])
+        self.shape_combo.addItems(
+            ["bates", "star", "finocyl", "moon", "xcore",
+             "cgrain", "dgrain", "rodtube"])
         grain_form.addRow("Shape", self.shape_combo)
 
         self.outer_diameter = _spin(2.0, 400.0, 60.0)
@@ -120,14 +132,40 @@ class ParamPanel(QWidget):
         xcore_form.addRow("Slot width (mm)", self.xcore_slot_width)
         xcore_form.addRow("Slot length (mm)", self.xcore_slot_length)
 
+        # G2 mask-only shapes (port not star-shaped about the axis): the
+        # flame-spread ignition field has no r(theta) for these, so
+        # _on_shape_changed forces full-core ignition while one is selected.
+        self.cgrain_stack = QWidget()
+        cgrain_form = QFormLayout(self.cgrain_stack)
+        self.cgrain_slot_width = _spin(0.5, 100.0, 8.0)
+        self.cgrain_slot_offset = _spin(-190.0, 190.0, 0.0)
+        cgrain_form.addRow("Slot width (mm)", self.cgrain_slot_width)
+        cgrain_form.addRow("Slot offset (mm)", self.cgrain_slot_offset)
+
+        self.dgrain_stack = QWidget()
+        dgrain_form = QFormLayout(self.dgrain_stack)
+        self.dgrain_slot_offset = _spin(0.5, 190.0, 15.0)
+        dgrain_form.addRow("Flat face offset (mm)", self.dgrain_slot_offset)
+
+        self.rodtube_stack = QWidget()
+        rodtube_form = QFormLayout(self.rodtube_stack)
+        self.rod_diameter = _spin(1.0, 380.0, 16.0)
+        self.tube_bore_diameter = _spin(2.0, 390.0, 32.0)
+        rodtube_form.addRow("Rod diameter (mm)", self.rod_diameter)
+        rodtube_form.addRow("Tube bore diameter (mm)", self.tube_bore_diameter)
+
         self.shape_stack = QStackedWidget()
         self.shape_stack.addWidget(self.bates_stack)
         self.shape_stack.addWidget(self.star_stack)
         self.shape_stack.addWidget(self.finocyl_stack)
         self.shape_stack.addWidget(self.moon_stack)
         self.shape_stack.addWidget(self.xcore_stack)
+        self.shape_stack.addWidget(self.cgrain_stack)
+        self.shape_stack.addWidget(self.dgrain_stack)
+        self.shape_stack.addWidget(self.rodtube_stack)
         grain_form.addRow(self.shape_stack)
         self.shape_combo.currentIndexChanged.connect(self.shape_stack.setCurrentIndex)
+        self.shape_combo.currentTextChanged.connect(self._on_shape_changed)
 
         self.ignition_mode_combo = QComboBox()
         self.ignition_mode_combo.addItem("Partial Ignition", "partial")
@@ -264,6 +302,8 @@ class ParamPanel(QWidget):
             self.fin_core_diameter, self.fin_count, self.fin_width, self.fin_length,
             self.moon_core_diameter, self.moon_core_offset,
             self.xcore_slot_width, self.xcore_slot_length,
+            self.cgrain_slot_width, self.cgrain_slot_offset,
+            self.dgrain_slot_offset, self.rod_diameter, self.tube_bore_diameter,
             self.igniter_mass, self.igniter_burn_time,
             self.throat_diameter, self.exit_diameter, self.throat_length,
             self.conv_half_angle, self.div_half_angle, self.nozzle_efficiency,
@@ -271,6 +311,15 @@ class ParamPanel(QWidget):
             self.voxel_size, self.dt_macro, self.max_time,
             self.chamber_inner_diameter, self.chamber_length,
         )
+
+    def _on_shape_changed(self, shape):
+        """Mask-only ports have no r(theta) flame-spread field: force and
+        lock full-core ignition while one is selected."""
+        mask_only = shape in MASK_ONLY_SHAPES
+        if mask_only:
+            idx = self.ignition_mode_combo.findData("full_core")
+            self.ignition_mode_combo.setCurrentIndex(idx)
+        self.ignition_mode_combo.setEnabled(not mask_only)
 
     def _watch(self, *widgets):
         for w in widgets:
@@ -411,11 +460,31 @@ class ParamPanel(QWidget):
                 core_offset=self.moon_core_offset.value() * MM,
                 length=grain_length,
             )
-        else:  # xcore
+        elif shape == "xcore":
             params = XCoreGrainParams(
                 outer_radius=outer_radius,
                 slot_width=self.xcore_slot_width.value() * MM,
                 slot_length=self.xcore_slot_length.value() * MM,
+                length=grain_length,
+            )
+        elif shape == "cgrain":
+            params = CGrainParams(
+                outer_radius=outer_radius,
+                slot_width=self.cgrain_slot_width.value() * MM,
+                slot_offset=self.cgrain_slot_offset.value() * MM,
+                length=grain_length,
+            )
+        elif shape == "dgrain":
+            params = DGrainParams(
+                outer_radius=outer_radius,
+                slot_offset=self.dgrain_slot_offset.value() * MM,
+                length=grain_length,
+            )
+        else:  # rodtube
+            params = RodTubeGrainParams(
+                outer_radius=outer_radius,
+                rod_radius=self.rod_diameter.value() * MM / 2.0,
+                core_radius=self.tube_bore_diameter.value() * MM / 2.0,
                 length=grain_length,
             )
         validator = _GRAIN_VALIDATORS.get(shape)
@@ -428,7 +497,10 @@ class ParamPanel(QWidget):
         return {
             "shape": shape,
             "params": params,
-            "ignition_mode": self.ignition_mode_combo.currentData(),
+            # mask-only ports have no flame-spread field; the combo is
+            # already forced+locked, this is programmatic defense in depth
+            "ignition_mode": ("full_core" if shape in MASK_ONLY_SHAPES
+                              else self.ignition_mode_combo.currentData()),
             "ignition_height_pct": self.ignition_height_pct.value(),
             "voxel_size": self.voxel_size.value() * MM,
             "dt_macro": self.dt_macro.value(),
