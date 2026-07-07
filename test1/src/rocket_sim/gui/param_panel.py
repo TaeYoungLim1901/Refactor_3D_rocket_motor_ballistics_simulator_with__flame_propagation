@@ -11,8 +11,8 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QLabel, QMessageBox,
-    QPushButton, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+    QMessageBox, QPushButton, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from rocket_sim import geometry
@@ -36,7 +36,10 @@ class ParamPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        outer_layout = QVBoxLayout(self)
+        # Groups are laid out in three side-by-side columns (assembled at
+        # the end of __init__): one tall vertical stack overflowed a typical
+        # fullscreen height, clipping the lower groups.
+        outer_layout = QHBoxLayout(self)
 
         grain_group = QGroupBox("Grain")
         grain_form = QFormLayout(grain_group)
@@ -88,8 +91,6 @@ class ParamPanel(QWidget):
             self.ignition_height_pct.setEnabled(self.ignition_mode_combo.itemData(index) == "partial")
         self.ignition_mode_combo.currentIndexChanged.connect(_on_ignition_mode_changed)
 
-        outer_layout.addWidget(grain_group)
-
         # Chamber envelope (Step 4): free volume beyond the grain envelope
         # slows pressurization/blowdown; must at least enclose the grain.
         chamber_group = QGroupBox("Chamber")
@@ -98,7 +99,6 @@ class ParamPanel(QWidget):
         self.chamber_length = _spin(1.0, 1000.0, 100.0)
         chamber_form.addRow("Inner diameter (mm)", self.chamber_inner_diameter)
         chamber_form.addRow("Length (mm)", self.chamber_length)
-        outer_layout.addWidget(chamber_group)
 
         # Nozzle geometry + efficiency knobs (Step 6). Defaults are chosen to
         # be equivalent to the old At = 30 mm^2 / epsilon = 6 inputs:
@@ -131,7 +131,6 @@ class ParamPanel(QWidget):
         self._nozzle_ax.set_aspect("equal")
         self._nozzle_ax.set_axis_off()
         nozzle_form.addRow(self.nozzle_canvas)
-        outer_layout.addWidget(nozzle_group)
 
         sim_group = QGroupBox("Simulation")
         sim_form = QFormLayout(sim_group)
@@ -149,7 +148,6 @@ class ParamPanel(QWidget):
         sim_form.addRow("Resulting grid", self.grid_dims_label)
         sim_form.addRow("dt macro (s)", self.dt_macro)
         sim_form.addRow("Max time (s)", self.max_time)
-        outer_layout.addWidget(sim_group)
 
         # Live "resulting grid" read-out so the user can see the Nx*Ny*Nz the
         # chosen voxel size implies (and whether it blows past the cell caps)
@@ -168,10 +166,25 @@ class ParamPanel(QWidget):
         self.start_button = QPushButton("Start")
         self.pause_button = QPushButton("Pause")
         self.reset_button = QPushButton("Reset")
-        outer_layout.addWidget(self.start_button)
-        outer_layout.addWidget(self.pause_button)
-        outer_layout.addWidget(self.reset_button)
-        outer_layout.addStretch(1)
+
+        # Column assembly: heights balanced so no column exceeds a normal
+        # display -- Grain | Chamber+Simulation+run buttons | Nozzle+sketch.
+        col_grain = QVBoxLayout()
+        col_grain.addWidget(grain_group)
+        col_grain.addStretch(1)
+        col_run = QVBoxLayout()
+        col_run.addWidget(chamber_group)
+        col_run.addWidget(sim_group)
+        col_run.addWidget(self.start_button)
+        col_run.addWidget(self.pause_button)
+        col_run.addWidget(self.reset_button)
+        col_run.addStretch(1)
+        col_nozzle = QVBoxLayout()
+        col_nozzle.addWidget(nozzle_group)
+        col_nozzle.addStretch(1)
+        outer_layout.addLayout(col_grain)
+        outer_layout.addLayout(col_run)
+        outer_layout.addLayout(col_nozzle)
 
         self.start_button.clicked.connect(self.start_clicked)
         self.pause_button.clicked.connect(self.pause_clicked)

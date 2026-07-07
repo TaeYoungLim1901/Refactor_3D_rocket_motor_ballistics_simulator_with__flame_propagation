@@ -33,6 +33,23 @@ class SimWorker(QObject):
             throat_length=config.get("throat_length", 0.0),
         )
         self.dt_macro = config["dt_macro"]
+        # Emit the t=0 state as a regular sample: plots/history/statistics
+        # then start at the true initial condition (igniter seed pressure,
+        # zero thrust, the unburned grain as playback frame 0) instead of at
+        # the end of the first macro step -- with full-core ignition that
+        # first step is already far up the pressure rise. Arriving through
+        # step_done, this sample is also what arms MainWindow's re-arm
+        # stepping chain after a configure (see MainWindow.start).
+        self.step_done.emit({
+            "t": self.sim.t,
+            "pc": self.sim.pc,
+            "thrust": self.sim.thrust,
+            "ab": self.sim.ab,
+            "phi": self.sim.phi,
+            "active": True,
+            "burned_out": False,
+            "m_prop": self.sim.m_prop,
+        })
 
     @Slot()
     def run_step(self):

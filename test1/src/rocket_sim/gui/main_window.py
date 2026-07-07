@@ -40,10 +40,9 @@ class MainWindow(QMainWindow):
 
         # Parameters live in their own tab (4 tabs total, user request):
         # fullscreen no longer buries the nozzle sketch in a squeezed side
-        # pane. The panel keeps a form-friendly width, left-aligned.
+        # pane. The panel lays its groups out in columns; left-aligned.
         param_tab = QWidget()
         param_layout = QHBoxLayout(param_tab)
-        self.param_panel.setMaximumWidth(520)
         param_layout.addWidget(self.param_panel)
         param_layout.addStretch(1)
 
@@ -108,6 +107,13 @@ class MainWindow(QMainWindow):
             if not self._configure():
                 return
             self.param_panel.clear_modified()
+            # The worker answers configure with the t=0 initial sample;
+            # its arrival in _on_step_done arms the stepping chain.
+            # Requesting a step here as well would interleave TWO re-arm
+            # chains (overlapping step requests -- exactly what the re-arm
+            # pattern exists to prevent).
+            self._running = True
+            return
         self._running = True
         self._request_step()
 
