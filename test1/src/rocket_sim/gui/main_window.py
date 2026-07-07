@@ -1,0 +1,142 @@
+"""Main GUI window: param panel (left) + 3D view (right) + Pc/F/Ab plots (bottom).
+
+The simulation runs on a worker QThread. main_window uses a re-arm pattern
+(QTimer.singleShot scheduled from the step_done handler) rather than a raw
+repeating QTimer, so a slow step never causes overlapping step requests.
+
+Compute and visualisation are decoupled (requirement 4): during the run the
+3D view is never rendered -- each step's phi is only cached (viz_panel.cache_
+frame). When the run finishes, viz_panel.build_playback() turns the cache into
+a smooth, scrubbable animation. The Pc/F/Ab plots still update live every step
+(they are cheap).
+"""
+
+from PySide6.QtCore import QThread, QTimer, Qt, Signal
+from PySide6.QtWidgets import QMainWindow, QSplitter
+
+from rocket_sim import geometry
+from rocket_sim.gui.param_panel import ParamPanel
+from rocket_sim.gui.plot_panel import PlotPanel
+from rocket_sim.gui.sim_worker import SimWorker
+from rocket_sim.gui.viz_panel import VizPanel
+
+STEP_RE_ARM_DELAY_MS = 10
+
+
+class MainWindow(QMainWindow):
+    configure_requested = Signal(dict)
+    step_requested = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("KNSB Solid Rocket Motor Internal Ballistics Simulator")
+        self.resize(1400, 900)
+
+        self.param_panel = ParamPanel()
+        self.viz_panel = VizPanel()
+        self.plot_panel = PlotPanel()
+
+        right_splitter = QSplitter(Qt.Orientation.Vertical)
+        right_splitter.addWidget(self.viz_panel)
+        right_splitter.addWidget(self.plot_panel)
+        right_splitter.setStretchFactor(0, 3)
+        right_splitter.setStretchFactor(1, 1)
+
+        main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        main_splitter.addWidget(self.param_panel)
+        main_splitter.addWidget(right_splitter)
+        main_splitter.setStretchFactor(0, 1)
+        main_splitter.setStretchFactor(1, 3)
+        self.setCentralWidget(main_splitter)
+
+        self._thread = QThread()
+        self._worker = SimWorker()
+        self._worker.moveToThread(self._thread)
+        self._thread.start()
+
+        self.configure_requested.connect(self._worker.configure)
+        self.step_requested.connect(self._worker.run_step)
+        self._worker.step_done.connect(self._on_step_done)
+
+        self.param_panel.start_clicked.connect(self.start)
+        self.param_panel.pause_clicked.connect(self.pause)
+        self.param_panel.reset_clicked.connect(self.reset)
+
+        self._running = False
+        self._configured = False
+        self._max_time = None
+        self._step_count = 0
+        self._cached_burnout = False
+
+    def _configure(self):
+        cfg = self.param_panel.get_config()
+        # Cubic-voxel grid derived from the target voxel edge length (dx == dy
+        # == dz), not a single shared grid count -- see geometry.make_grid_
+        # isotropic and param_panel's "Target voxel size" input.
+        grid = geometry.make_grid_isotropic(
+            cfg["params"].outer_radius, cfg["params"].length, cfg["voxel_size"],
+        )
+        self.viz_panel.set_grid(grid, outer_radius=cfg["params"].outer_radius)
+        self.plot_panel.reset()
+        self._max_time = cfg["max_time"]
+        self._cached_burnout = False
+
+        worker_cfg = dict(cfg)
+        worker_cfg["grid"] = grid
+        self.configure_requested.emit(worker_cfg)
+        self._configured = True
+
+    def start(self):
+        if self.param_panel.is_modified() or not self._configured:
+            self.reset()
+            self._configure()
+            self.param_panel.clear_modified()
+        self._running = True
+        self._request_step()
+
+    def pause(self):
+        self._running = False
+
+    def reset(self):
+        self._running = False
+        self._configured = False
+        self._max_time = None
+        self._step_count = 0
+        self._cached_burnout = False
+        self.plot_panel.reset()
+        self.viz_panel.clear()
+
+    def _request_step(self):
+        if self._running:
+            self.step_requested.emit()
+
+    def _on_step_done(self, result):
+        self._step_count += 1
+        self.plot_panel.append(result["t"], result["pc"], result["thrust"], result["ab"])
+
+        # Cache the geometry, do NOT render it (compute/visualise decoupling).
+        # phi is static through the post-burnout blowdown tail, so cache only
+        # while still burning -- plus one final frame at the burnout instant so
+        # the fully-hollowed shape is the animation's last frame.
+        if not result["burned_out"]:
+            self.viz_panel.cache_frame(result["phi"], result["t"])
+        elif not self._cached_burnout:
+            self.viz_panel.cache_frame(result["phi"], result["t"])
+            self._cached_burnout = True
+
+        finished = (not result["active"]) or (
+            self._max_time is not None and result["t"] >= self._max_time
+        )
+        if finished:
+            self._running = False
+            # Build the scrubbable, exportable playback from the cached frames.
+            self.viz_panel.build_playback()
+            return
+        if self._running:
+            QTimer.singleShot(STEP_RE_ARM_DELAY_MS, self._request_step)
+
+    def closeEvent(self, event):
+        self._running = False
+        self._thread.quit()
+        self._thread.wait()
+        super().closeEvent(event)
