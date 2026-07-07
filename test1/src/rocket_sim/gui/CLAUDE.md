@@ -1,0 +1,39 @@
+# rocket_sim.gui — editing rules
+
+PySide6 (NOT PyQt5). Five tabs: Parameters / 3D View / Graphs / Motor
+Statistics / Theory. Worker QThread owns the simulation; GUI never touches
+numpy/VTK state directly.
+
+## Threading & stepping contract (fragile — read before touching)
+- Re-arm pattern: exactly ONE step-request chain may exist. Each
+  `step_done` → `_on_step_done` schedules at most one next request
+  (QTimer.singleShot). `SimWorker.configure` emits the **t=0 initial
+  sample**, and THAT arms the chain after a configure — `start()` must NOT
+  also call `_request_step()` in the just-configured branch (double-arming
+  interleaves two chains → overlapping step requests).
+- `step_done` payload keys: t, pc, thrust, ab, phi, active, burned_out,
+  m_prop, port_area0, g_max. Add keys, never rename.
+- Dirty-flag: every new config widget MUST be registered in `ParamPanel.
+  _watch(...)` or Start won't reconfigure after the user edits it.
+
+## Layout decisions (user-driven; don't regress)
+- ParamPanel = three side-by-side columns (Grain | Chamber+Sim+buttons |
+  Nozzle+sketch), total height must stay under ~700 px.
+- Plots: 2x2 (Pc, F / Ab, Kn), each axes `set_box_aspect(2/3)`. Kn needs
+  `plot_panel.set_throat_area(At)` at configure time.
+- Nozzle sketch is SCHEMATIC by design: throat pinned center, drawn
+  half-gap fixed at 1 unit, radii clamped to 1.2–2.8x, only angles true.
+- Diameter convention: all bore/OD widgets are diameters (mm), halved
+  exactly once in `get_config()`; backend dataclasses stay radius-based.
+- `get_config()` returns None after its own QMessageBox on invalid input;
+  `MainWindow._configure` returns False then — preserve that contract.
+
+## Testing
+- Offscreen (`QT_QPA_PLATFORM=offscreen`) is fine for ParamPanel/PlotPanel/
+  StatsPanel/TheoryPanel, but importing main_window pulls in viz_panel →
+  VTK, which CRASHES offscreen. Test MainWindow natively without exec().
+- StatsPanel: `update_stats(history, m_prop, meta)`;
+  `write_csv(path)` is split from the file dialog for headless tests.
+- Theory tab uses matplotlib mathtext: **no `\begin{cases}`, no `\text{}`**
+  (use `\mathrm{}`); a bad string raises only at first draw, so smoke tests
+  must force a render (savefig).

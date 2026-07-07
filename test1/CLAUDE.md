@@ -1,0 +1,35 @@
+# test1 — 3D SRM Internal Ballistics Simulator
+
+3D level-set solid rocket motor simulator: KNSB propellant, chamber ODE,
+quasi-1D erosive burning, PySide6 GUI. **This `test1/` tree is the active
+working line. The root `src/rocket_sim/` is a separate LEGACY version — never
+edit it.**
+
+## Environment (hard-won facts — do not rediscover)
+
+- **PySide6, not PyQt5**: `Signal`/`Slot`, `app.exec()`. Never use PyQt5 APIs.
+- **NumPy 2.x**: `np.trapz` was removed → use `np.trapezoid`.
+- Interpreter: `test1\venv\Scripts\python.exe` with `PYTHONPATH=test1\src`.
+- Run GUI: `test1\run_simulator.bat` (or `python -m rocket_sim.gui.app`).
+- Tests: `python -m pytest test1/tests/` (pytest 9 available in the venv).
+- `QT_QPA_PLATFORM=offscreen` works for pure-Qt/matplotlib code but **VTK
+  (QtInteractor in viz_panel) crashes offscreen** ("failed to get valid pixel
+  format"). GUI-construction smoke tests that import `main_window` must run
+  on the native platform with a script that never enters the event loop.
+- git is not on PATH; use
+  `C:\Users\livde\AppData\Local\GitHubDesktop\app-3.6.2\resources\app\git\cmd\git.exe`.
+- PowerShell 5.1: no `&&`; multiline commit messages via single-quoted
+  here-strings (`@'...'@`, closing `'@` at column 0) and **no double quotes
+  inside the message** (they break native-exe argument passing).
+- Never `git add test1/` wholesale by directory when unsure — venv and
+  artifacts are gitignored, but stage source files explicitly.
+
+## Verification protocol
+
+- Every functional change: headless regression against
+  `test1/motor_data.csv` (BATES default case, 68 rows starting at t=0.05).
+  **The GUI history now prepends a t=0 initial sample** (69 rows) — drop
+  row 0 before comparing against that baseline.
+- Physics changes must state expected deviation up front (e.g. the Step 5
+  loss chain lowered thrust by exactly −1.37%, Pc unchanged <0.03%).
+- Each step = one commit; user confirms in the GUI before the next step.
