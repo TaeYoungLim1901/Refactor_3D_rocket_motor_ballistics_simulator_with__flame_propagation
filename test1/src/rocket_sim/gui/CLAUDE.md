@@ -40,3 +40,7 @@ numpy/VTK state directly.
 - Matplotlib canvases consume wheel events, starving an enclosing
   QScrollArea -- static canvases must override `wheelEvent` with
   `event.ignore()` (see theory_panel._StaticCanvas).
+- param_panel.py uses numpy (`np`) in the DXF load/export callbacks -- keep
+  `import numpy as np` at module top. A missing import throws inside a Qt
+  slot (prints to terminal, no crash) so it silently half-completes the
+  action; test callbacks headlessly, not just by clicking.

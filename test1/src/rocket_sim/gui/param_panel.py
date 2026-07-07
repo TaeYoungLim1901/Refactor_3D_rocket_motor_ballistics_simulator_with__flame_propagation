@@ -6,7 +6,9 @@ dataclasses stay radius-based (plan Step 4).
 """
 
 import math
+import os
 
+import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtCore import Signal
@@ -163,13 +165,19 @@ class ParamPanel(QWidget):
         # DXF core: the loaded polygon (meters, centered) is carved as the
         # port. Stored on the panel; None until a file loads.
         self._dxf_polygon = None
+        self._dxf_path = None
         self.dxf_stack = QWidget()
         dxf_form = QFormLayout(self.dxf_stack)
         self.dxf_load_button = QPushButton("Load DXF core...")
+        self.dxf_remove_button = QPushButton("Remove DXF")
         self.dxf_status = QLabel("No DXF loaded")
+        self.dxf_status.setWordWrap(True)
         self.dxf_load_button.clicked.connect(self._load_dxf)
+        self.dxf_remove_button.clicked.connect(self._remove_dxf)
         dxf_form.addRow(self.dxf_load_button)
+        dxf_form.addRow(self.dxf_remove_button)
         dxf_form.addRow(self.dxf_status)
+        self._update_dxf_status()
 
         self.shape_stack = QStackedWidget()
         self.shape_stack.addWidget(self.bates_stack)
@@ -344,6 +352,21 @@ class ParamPanel(QWidget):
             self.ignition_mode_combo.setCurrentIndex(idx)
         self.ignition_mode_combo.setEnabled(not mask_only)
 
+    def _update_dxf_status(self):
+        """Reflect the current DXF state (name + size, or a clear message)
+        and enable Remove only when something is loaded."""
+        loaded = self._dxf_polygon is not None
+        self.dxf_remove_button.setEnabled(loaded)
+        if not loaded:
+            self.dxf_status.setText("No DXF loaded")
+            return
+        r_max = float(np.hypot(self._dxf_polygon[:, 0],
+                               self._dxf_polygon[:, 1]).max()) * 1e3
+        name = os.path.basename(self._dxf_path) if self._dxf_path else "(polygon)"
+        self.dxf_status.setText(
+            f"Loaded: {name}\n{len(self._dxf_polygon)} pts, "
+            f"max radius {r_max:.1f} mm (set outer diameter > {2 * r_max:.0f} mm)")
+
     def _load_dxf(self):
         path, _ = QFileDialog.getOpenFileName(
             self, "Load DXF core outline", "", "DXF files (*.dxf)")
@@ -355,10 +378,14 @@ class ParamPanel(QWidget):
             QMessageBox.warning(self, "DXF load failed", str(exc))
             return
         self._dxf_polygon = poly
-        r_max = float(np.hypot(poly[:, 0], poly[:, 1]).max()) * 1e3
-        self.dxf_status.setText(
-            f"Loaded {len(poly)} pts, max radius {r_max:.1f} mm "
-            f"(set outer diameter > {2 * r_max:.0f} mm)")
+        self._dxf_path = path
+        self._update_dxf_status()
+        self._mark_modified()
+
+    def _remove_dxf(self):
+        self._dxf_polygon = None
+        self._dxf_path = None
+        self._update_dxf_status()
         self._mark_modified()
 
     def _export_core(self):
