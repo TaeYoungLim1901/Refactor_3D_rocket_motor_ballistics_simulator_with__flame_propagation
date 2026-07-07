@@ -40,6 +40,7 @@ class SimWorker(QObject):
             "ab": self.sim.ab,
             "phi": self.sim.phi,
             "active": active,
+            "m_prop": self.sim.m_prop,
             # burnout flag drives the frame cache: phi is static during the
             # post-burnout blowdown, so main_window stops caching duplicate
             # frames once this goes True (see MainWindow._on_step_done).

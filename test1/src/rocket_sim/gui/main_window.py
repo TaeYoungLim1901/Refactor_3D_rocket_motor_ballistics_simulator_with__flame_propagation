@@ -68,6 +68,10 @@ class MainWindow(QMainWindow):
         self._max_time = None
         self._step_count = 0
         self._cached_burnout = False
+        # Raw SI per-step history (t/Pa/N/m^2) for the stats tab + CSV export.
+        # Kept separate from PlotPanel's lists, which store display-converted
+        # values (MPa, cm^2).
+        self._history = {"t": [], "pc": [], "thrust": [], "ab": []}
 
     def _configure(self):
         cfg = self.param_panel.get_config()
@@ -79,8 +83,10 @@ class MainWindow(QMainWindow):
         )
         self.viz_panel.set_grid(grid, outer_radius=cfg["params"].outer_radius)
         self.plot_panel.reset()
+        self.stats_panel.clear()
         self._max_time = cfg["max_time"]
         self._cached_burnout = False
+        self._history = {"t": [], "pc": [], "thrust": [], "ab": []}
 
         worker_cfg = dict(cfg)
         worker_cfg["grid"] = grid
@@ -104,8 +110,10 @@ class MainWindow(QMainWindow):
         self._max_time = None
         self._step_count = 0
         self._cached_burnout = False
+        self._history = {"t": [], "pc": [], "thrust": [], "ab": []}
         self.plot_panel.reset()
         self.viz_panel.clear()
+        self.stats_panel.clear()
 
     def _request_step(self):
         if self._running:
@@ -114,6 +122,8 @@ class MainWindow(QMainWindow):
     def _on_step_done(self, result):
         self._step_count += 1
         self.plot_panel.append(result["t"], result["pc"], result["thrust"], result["ab"])
+        for key in ("t", "pc", "thrust", "ab"):
+            self._history[key].append(result[key])
 
         # Cache the geometry, do NOT render it (compute/visualise decoupling).
         # phi is static through the post-burnout blowdown tail, so cache only
@@ -132,6 +142,7 @@ class MainWindow(QMainWindow):
             self._running = False
             # Build the scrubbable, exportable playback from the cached frames.
             self.viz_panel.build_playback()
+            self.stats_panel.update_stats(self._history, m_prop=result.get("m_prop"))
             return
         if self._running:
             QTimer.singleShot(STEP_RE_ARM_DELAY_MS, self._request_step)

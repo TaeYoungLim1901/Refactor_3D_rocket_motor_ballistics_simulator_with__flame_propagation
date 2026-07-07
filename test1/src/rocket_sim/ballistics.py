@@ -270,6 +270,15 @@ class SimulationState:
             self.phi, grid.dx, grid.dy, grid.dz, combined_mask)
         self.vc = geometry.compute_free_volume(self.phi, grid.voxel_volume)
         self._vc_initial = self.vc
+        # Loaded propellant mass (for Isp in the GUI stats panel): voxel-count
+        # the solid inside the OD cylinder. NOT pi*R_od^2*L - vc: the grid's z
+        # extent can overshoot z=length by up to one voxel (see geometry.
+        # isotropic_grid_dims), so vc carries a full-cross-section aft gas
+        # sliver that would bias that analytic-envelope difference low by
+        # ~1-2%. The voxel count is self-consistent with the voxelized port.
+        inside_od = (x2d**2 + y2d**2) <= params.outer_radius**2
+        self.m_prop = rho_p * grid.voxel_volume * float(
+            np.count_nonzero((self.phi > 0.0) & inside_od[:, :, None]))
         self.thrust = 0.0
         self.m_gen = 0.0
         self.m_out = 0.0
