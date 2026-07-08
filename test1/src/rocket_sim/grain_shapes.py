@@ -178,13 +178,10 @@ class RodTubeGrainParams:
 
 
 # Ports that are NOT star-shaped about the motor axis: no r(theta) exists,
-# so the closed-form flame-spread ignition field does not apply -- these
-# shapes are full-core-ignition only until the Eikonal generalization.
+# so build_2d_cross_section_mask builds them as a direct boolean mask and
+# core_boundary_radius raises. Partial (flame-spread) ignition still works
+# for them via the cross-section SDF (see ignition._core_wall_distance).
 MASK_ONLY_SHAPES = frozenset({"cgrain", "dgrain", "rodtube", "dxf"})
-
-# Shapes without a z-independent r(theta) (mask-only ports, plus conical
-# whose core radius varies along z): full-core ignition only.
-FULL_CORE_ONLY_SHAPES = MASK_ONLY_SHAPES | frozenset({"conical"})
 
 
 @dataclass

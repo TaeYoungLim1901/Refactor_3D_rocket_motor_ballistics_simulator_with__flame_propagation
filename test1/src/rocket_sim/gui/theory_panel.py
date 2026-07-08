@@ -83,7 +83,9 @@ _CONTENT = [
     ("b", "Other cores: BATES, finocyl, moon burner, X-core (r(theta) about the axis);"),
     ("b", "C/D-grain, rod-and-tube, and arbitrary DXF outlines (direct 2D mask);"),
     ("b", "conical (linearly tapered core, $r_c(z) = r_{fwd} + (r_{aft}-r_{fwd})\\,z/L$, 3D SDF)."),
-    ("b", "Mask-based and conical cores support full-core ignition only (no r(theta) field)."),
+    ("b", "All cores support both full-core and flame-spread (partial) ignition: the"),
+    ("b", "core-wall distance is r-r0(theta) for r(theta) cores, the cross-section SDF for"),
+    ("b", "mask cores, and the cone-wall distance for conical."),
 
     ("h", "10. Reported Statistics"),
     ("e", "$K_n = \\dfrac{A_b}{A_t}, \\qquad I_t = \\int F\\, dt, \\qquad I_{sp} = \\dfrac{I_t}{m_p\\, g_0}, \\qquad C_{f,del} = \\dfrac{I_t}{A_t \\int P_c\\, dt}$"),

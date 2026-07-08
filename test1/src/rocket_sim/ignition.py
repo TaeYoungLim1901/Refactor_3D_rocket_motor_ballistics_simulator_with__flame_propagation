@@ -8,6 +8,8 @@ time at a flame-spread velocity V_FLAME_SPREAD. See docs/assumptions.md for
 the closed-form derivation below and its known approximation for star grains.
 """
 
+import math
+
 import numpy as np
 
 from rocket_sim import grain_shapes
@@ -17,6 +19,57 @@ from rocket_sim.constants import V_FLAME_SPREAD
 def seed_height_to_z(ignition_height_pct, length):
     """Map the GUI's 0-100 percent input to an absolute z coordinate (m)."""
     return (ignition_height_pct / 100.0) * length
+
+
+def _core_wall_distance(grid, shape, params):
+    """Nonnegative distance from each cell to the initial core wall.
+
+    This is the ONLY shape-specific quantity the flame-arrival field needs.
+    - r(theta) shapes (bates/star/finocyl/moon/xcore): radial distance
+      r - r0_core(theta), exact for a circular core and a conservative
+      upper bound near star valleys (as before -- unchanged).
+    - mask-only shapes (cgrain/dgrain/rodtube/dxf): the 2D cross-section
+      signed distance field (true nearest-boundary distance, works for any
+      port including multi-surface ones like rod-and-tube).
+    - conical: perpendicular distance to the cone wall, which varies with z.
+
+    Returns (nx, ny) for the constant-cross-section shapes or (nx, ny, nz)
+    for conical.
+    """
+    x2d, y2d = grid.meshgrid_2d()
+    if shape in grain_shapes.MASK_ONLY_SHAPES:
+        mask = grain_shapes.build_2d_cross_section_mask(shape, params, x2d, y2d)
+        phi2d = grain_shapes.sdf_from_mask_2d(mask, grid.dx, grid.dy)
+        return np.maximum(phi2d, 0.0)
+    if shape == "conical":
+        m = (params.aft_core_radius - params.forward_core_radius) / params.length
+        r2d = np.sqrt(x2d**2 + y2d**2)
+        rc_z = params.forward_core_radius + m * grid.z
+        return np.maximum((r2d[:, :, None] - rc_z[None, None, :]) / math.sqrt(1.0 + m * m), 0.0)
+    r2d = np.sqrt(x2d**2 + y2d**2)
+    theta2d = np.arctan2(y2d, x2d)
+    r0_core = grain_shapes.core_boundary_radius(shape, params, theta2d)
+    return np.maximum(r2d - r0_core, 0.0)
+
+
+def _ignition_time_from_dist_core(grid, dist_core, z_seed, length, v_flame):
+    """The two-route flame-arrival field given a core-wall distance field
+    (see compute_ignition_time_field for the full derivation). dist_core is
+    (nx, ny) [constant cross-section] or (nx, ny, nz) [conical]."""
+    z = grid.z
+    z_seed = z[np.argmin(np.abs(z - z_seed))]  # snap to a grid node (see below)
+    if dist_core.ndim == 2:
+        dist_core = np.broadcast_to(dist_core[:, :, None], (grid.nx, grid.ny, grid.nz))
+
+    dist_end_1d = np.minimum(z, length - z)          # (nz,) axial dist to nearer face
+    near_bottom_1d = z <= (length - z)               # (nz,)
+    t_core_route = np.abs(z - z_seed) / v_flame       # (nz,)
+    t_hinge = np.where(near_bottom_1d, z_seed, length - z_seed) / v_flame  # (nz,)
+    t_end_route = t_hinge[None, None, :] + dist_core / v_flame
+
+    use_core_wall = dist_core <= dist_end_1d[None, None, :]
+    t_core_route_3d = np.broadcast_to(t_core_route[None, None, :], dist_core.shape)
+    return np.where(use_core_wall, t_core_route_3d, t_end_route)
 
 
 def compute_ignition_time_field(grid, shape, params, z_seed, v_flame=V_FLAME_SPREAD):
@@ -63,36 +116,19 @@ def compute_ignition_time_field(grid, shape, params, z_seed, v_flame=V_FLAME_SPR
     the valleys between star points (the true nearest ignited-boundary
     point there is not, in general, at the same angle) -- see
     docs/assumptions.md.
+
+    The only shape-specific input is the core-wall distance field
+    (_core_wall_distance): r(theta) shapes use the radial approximation
+    above (unchanged), mask-only ports use the exact 2D cross-section SDF,
+    and conical uses the z-varying cone-wall distance. Conical's axial
+    route uses |z - z_seed| (the flat-cross-section geodesic); the true
+    cone slant is longer by sqrt(1 + m^2) (~0.5% at typical tapers), a
+    modeling approximation consistent with the coarse v_flame constant.
     """
     if v_flame <= 0.0:
         raise ValueError("v_flame must be > 0")
-
-    z = grid.z
-    z_seed = z[np.argmin(np.abs(z - z_seed))]  # snap to the nearest grid
-    # z-node: without this, no cell would ever land at *exactly* t_ignite==0
-    # (the seed ring would sit at a tiny epsilon>0 on an unsnapped grid), so
-    # nothing would be active at t_sim==0.0 -- see docs/assumptions.md.
-    length = params.length
-
-    x2d, y2d = grid.meshgrid_2d()
-    r2d = np.sqrt(x2d**2 + y2d**2)
-    theta2d = np.arctan2(y2d, x2d)
-    r0_core = grain_shapes.core_boundary_radius(shape, params, theta2d)
-    dist_core = np.maximum(r2d - r0_core, 0.0)  # (nx, ny): radial distance from the core wall
-
-    dist_end_1d = np.minimum(z, length - z)  # (nz,): axial distance to the nearer end face
-    near_bottom_1d = z <= (length - z)  # (nz,): True where z=0 is the nearer end
-
-    t_core_route = np.abs(z - z_seed) / v_flame  # (nz,)
-    t_via_bottom = z_seed / v_flame + dist_core / v_flame  # (nx, ny)
-    t_via_top = (length - z_seed) / v_flame + dist_core / v_flame  # (nx, ny)
-    t_end_route = np.where(
-        near_bottom_1d[None, None, :], t_via_bottom[:, :, None], t_via_top[:, :, None],
-    )  # (nx, ny, nz)
-
-    use_core_wall = dist_core[:, :, None] <= dist_end_1d[None, None, :]  # (nx, ny, nz)
-    t_core_route_3d = np.broadcast_to(t_core_route[None, None, :], use_core_wall.shape)
-    return np.where(use_core_wall, t_core_route_3d, t_end_route)
+    dist_core = _core_wall_distance(grid, shape, params)
+    return _ignition_time_from_dist_core(grid, dist_core, z_seed, params.length, v_flame)
 
 
 def compute_full_core_ignition_time_field(grid):

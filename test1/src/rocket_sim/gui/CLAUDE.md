@@ -15,6 +15,8 @@ numpy/VTK state directly.
   m_prop, port_area0, g_max. Add keys, never rename.
 - Dirty-flag: every new config widget MUST be registered in `ParamPanel.
   _watch(...)` or Start won't reconfigure after the user edits it.
+- Ignition combo is never locked by shape anymore (G5 generalized flame
+  spread to every shape); do not reintroduce a shape-based full-core lock.
 
 ## Layout decisions (user-driven; don't regress)
 - ParamPanel = three side-by-side columns (Grain | Chamber+Sim+buttons |

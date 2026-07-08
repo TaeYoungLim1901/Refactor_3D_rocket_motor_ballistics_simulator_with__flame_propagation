@@ -9,7 +9,7 @@ import pytest
 
 from rocket_sim import geometry
 from rocket_sim.grain_shapes import (
-    FULL_CORE_ONLY_SHAPES,
+    MASK_ONLY_SHAPES,
     ConicalGrainParams,
     build_grain_sdf,
     core_boundary_polylines,
@@ -24,8 +24,10 @@ def conical(fwd=8.0, aft=14.0):
                               aft_core_radius=aft * MM, length=100 * MM)
 
 
-def test_conical_is_full_core_only():
-    assert "conical" in FULL_CORE_ONLY_SHAPES
+def test_conical_uses_dedicated_sdf_not_the_mask_path():
+    # conical has its own 3D SDF path and (since G5) supports partial
+    # ignition via the cone-wall distance -- it is NOT a mask-only shape.
+    assert "conical" not in MASK_ONLY_SHAPES
 
 
 def test_core_radius_taper():

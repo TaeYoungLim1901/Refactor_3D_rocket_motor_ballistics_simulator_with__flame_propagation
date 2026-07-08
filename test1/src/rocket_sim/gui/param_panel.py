@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
 
 from rocket_sim import geometry
 from rocket_sim.grain_shapes import (
-    FULL_CORE_ONLY_SHAPES,
     BatesGrainParams,
     CGrainParams,
     ConicalGrainParams,
@@ -143,9 +142,10 @@ class ParamPanel(QWidget):
         xcore_form.addRow("Slot width (mm)", self.xcore_slot_width)
         xcore_form.addRow("Slot length (mm)", self.xcore_slot_length)
 
-        # G2 mask-only shapes (port not star-shaped about the axis): the
-        # flame-spread ignition field has no r(theta) for these, so
-        # _on_shape_changed forces full-core ignition while one is selected.
+        # G2 mask-only shapes (port not star-shaped about the axis): built as
+        # a direct 2D mask. Partial (flame-spread) ignition uses the exact
+        # cross-section SDF as the core-wall distance (ignition._core_wall_
+        # distance), so these support both ignition modes like any shape.
         self.cgrain_stack = QWidget()
         cgrain_form = QFormLayout(self.cgrain_stack)
         self.cgrain_slot_width = _spin(0.5, 100.0, 8.0)
@@ -202,7 +202,6 @@ class ParamPanel(QWidget):
         self.shape_stack.addWidget(self.dxf_stack)
         grain_form.addRow(self.shape_stack)
         self.shape_combo.currentIndexChanged.connect(self.shape_stack.setCurrentIndex)
-        self.shape_combo.currentTextChanged.connect(self._on_shape_changed)
 
         self.ignition_mode_combo = QComboBox()
         self.ignition_mode_combo.addItem("Partial Ignition", "partial")
@@ -354,16 +353,6 @@ class ParamPanel(QWidget):
             self.voxel_size, self.dt_macro, self.max_time,
             self.chamber_inner_diameter, self.chamber_length,
         )
-
-    def _on_shape_changed(self, shape):
-        """Shapes without a z-independent r(theta) (mask-only ports + conical)
-        have no closed-form flame-spread field: force and lock full-core
-        ignition while one is selected."""
-        full_core_only = shape in FULL_CORE_ONLY_SHAPES
-        if full_core_only:
-            idx = self.ignition_mode_combo.findData("full_core")
-            self.ignition_mode_combo.setCurrentIndex(idx)
-        self.ignition_mode_combo.setEnabled(not full_core_only)
 
     def _update_dxf_status(self):
         """Reflect the current DXF state (name + size, or a clear message)
@@ -619,10 +608,7 @@ class ParamPanel(QWidget):
         return {
             "shape": shape,
             "params": params,
-            # mask-only ports have no flame-spread field; the combo is
-            # already forced+locked, this is programmatic defense in depth
-            "ignition_mode": ("full_core" if shape in FULL_CORE_ONLY_SHAPES
-                              else self.ignition_mode_combo.currentData()),
+            "ignition_mode": self.ignition_mode_combo.currentData(),
             "ignition_height_pct": self.ignition_height_pct.value(),
             "voxel_size": self.voxel_size.value() * MM,
             "dt_macro": self.dt_macro.value(),
