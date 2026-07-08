@@ -63,6 +63,21 @@
 - `core_boundary_polylines(shape, params, voxel)` extracts the phi=0 initial
   core outline for any shape (skimage find_contours) -- used by CSV export.
 
+## Performance
+- Hot loop is `SimulationState.step`: marching cubes
+  (`compute_burning_surface_profile`, ~2x/step) and EDT `reinitialize`
+  dominate. The start-of-step burning-surface profile is cached from the
+  previous step's end-of-step measurement (`self._cached_profile`) -- same
+  phi (front not yet advanced) and same mask (`_combined_mask(t+dt)` ==
+  `_combined_mask(t_next)`), so it is bit-identical. Halves marching-cubes
+  calls, ~26% faster. If you change when phi is measured/mutated relative to
+  the cache set/read points, re-verify bit-identically (cached vs a subclass
+  that forces `_cached_profile = None` each step).
+- Regression baseline `test1/motor_data.csv` is a Step-3-era artifact: it
+  predates the Step 5 c*/loss-chain and the igniter, so current code is NOT
+  bit-identical to it (Pc ~0.03%, thrust ~-1.4%). For bit-identical checks,
+  compare code-vs-code, not against this CSV.
+
 ## Tests
-`test1/tests/test_star_geometry.py`, `test_new_grains.py`, `test_mask_grains.py`
-— run after any grain_shapes change. Regression baseline: `test1/motor_data.csv`.
+`test1/tests/test_star_geometry.py`, `test_new_grains.py`, `test_mask_grains.py`,
+`test_conical_grain.py` — run after any grain_shapes change.

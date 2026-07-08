@@ -340,6 +340,12 @@ class SimulationState:
         self.m_out = 0.0
         self.active = self.ab > 0.0
         self._burned_out = False
+        # Cache of the end-of-step (ab_new, pb_profile_new). The next step's
+        # start-of-step burning-surface measurement uses the SAME phi (front
+        # not yet advanced) and the SAME combined mask (_combined_mask(t+dt)
+        # == _combined_mask(t_next)), so it is bit-identical -- reuse it and
+        # halve the marching-cubes calls per step. None on the first step.
+        self._cached_profile = None
 
         # introspectable per-step quasi-1D fields (GUI/test access)
         self.r_profile = np.zeros(grid.nz)
@@ -521,9 +527,14 @@ class SimulationState:
         if self._burned_out:
             return self._blowdown_step(dt_macro)
 
+        # combined_mask is still needed for F_field below; only the
+        # (expensive) marching-cubes profile is cached from the prior step.
         combined_mask = self._combined_mask(self.t)
-        ab, pb_profile = geometry.compute_burning_surface_profile(
-            self.phi, self.grid.dx, self.grid.dy, self.grid.dz, combined_mask)
+        if self._cached_profile is not None:
+            ab, pb_profile = self._cached_profile
+        else:
+            ab, pb_profile = geometry.compute_burning_surface_profile(
+                self.phi, self.grid.dx, self.grid.dy, self.grid.dz, combined_mask)
 
         unburned_initial = self.active_volume_total - self._vc_initial
         # self.vc includes vc_extra (constant chamber volume outside the
@@ -569,6 +580,9 @@ class SimulationState:
         combined_mask_new = self._combined_mask(self.t + dt_macro)
         ab_new, pb_profile_new = geometry.compute_burning_surface_profile(
             self.phi, self.grid.dx, self.grid.dy, self.grid.dz, combined_mask_new)
+        # Feed this measurement forward: next step's start-of-step profile is
+        # this exact (phi, mask) pair (see _cached_profile note in __init__).
+        self._cached_profile = (ab_new, pb_profile_new)
 
         # trapezoidal-averaged Pb(z) for the mass-generation rate realized
         # over this step (Pb(z) evolves continuously within the step;
