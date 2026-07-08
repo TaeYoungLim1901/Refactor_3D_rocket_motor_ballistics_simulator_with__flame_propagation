@@ -36,6 +36,15 @@
   grain-only. igniter_mass=0 is arithmetically identical to no igniter.
   GUI default 3 g / 0.3 s -- baseline-CSV comparisons must set it to 0.
 
+## Startup / burnout guard
+- Burnout (`ab <= ab_zero_tol` or near-total consumption) is only declared
+  once `_burn_started` is True (Ab has exceeded the tolerance at least once).
+  A flame seeded exactly on an end cap of a MASK port has ~zero measurable
+  INITIAL burning area (that z-slice is all phi<=0), which without the guard
+  read as instant burnout on step 1. Don't remove the guard; normal grains
+  have a real initial Ab so `_burn_started` is True from step 1 and their
+  behavior is unchanged (bit-identical).
+
 ## Known limitations (documented, do not "fix" casually)
 - Late-burn Ab sawtooth on web-uniform shapes (worst: moon burner): when a
   large surface reaches sub-voxel web thickness against the inhibited OD

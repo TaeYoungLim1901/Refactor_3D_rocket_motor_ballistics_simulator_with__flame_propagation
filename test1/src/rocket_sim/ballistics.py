@@ -340,6 +340,13 @@ class SimulationState:
         self.m_out = 0.0
         self.active = self.ab > 0.0
         self._burned_out = False
+        # Whether combustion has actually begun (Ab has exceeded the zero
+        # tolerance at least once). Guards the burnout check so a degenerate
+        # near-zero INITIAL burning area -- e.g. a flame seeded exactly on an
+        # end cap of a mask port, where that slice carries no measurable
+        # phi=0 surface yet -- is not mistaken for grain consumption before
+        # the flame has spread. Set True the first step Ab is real.
+        self._burn_started = False
         # Cache of the end-of-step (ab_new, pb_profile_new). The next step's
         # start-of-step burning-surface measurement uses the SAME phi (front
         # not yet advanced) and the SAME combined mask (_combined_mask(t+dt)
@@ -544,7 +551,14 @@ class SimulationState:
         unburned_now = self.active_volume_total - (self.vc - self.vc_extra)
         unburned_fraction = (unburned_now / unburned_initial) if unburned_initial > 0.0 else 0.0
 
-        if ab <= ab_zero_tol or unburned_fraction <= BURNOUT_UNBURNED_FRACTION:
+        if ab > ab_zero_tol:
+            self._burn_started = True
+        # Burnout (Ab consumed to ~0, or nearly all propellant gone) can only
+        # be declared once combustion has actually started -- otherwise a
+        # flame still spreading from a degenerate end-cap seed would be read
+        # as instant burnout on step 1 (see _burn_started note in __init__).
+        if self._burn_started and (
+                ab <= ab_zero_tol or unburned_fraction <= BURNOUT_UNBURNED_FRACTION):
             self._burned_out = True
             return self._blowdown_step(dt_macro)
 
