@@ -80,6 +80,10 @@ _CONTENT = [
     ("e", "$r(u) = c_v \\cos(\\beta - u) - \\sqrt{r_f^2 - c_v^2 \\sin^2(\\beta - u)} \\qquad (u_v \\leq u \\leq \\beta,\\ \\mathrm{valley\\ arc})$"),
     ("b", "with $\\beta = \\pi/N$; $r_f = 0$ degenerates to the sharp 2N-gon star. Feasibility requires"),
     ("b", "the tangency ordering $u_t \\leq u_v$ (stricter than $D \\geq 2 r_f$)."),
+    ("b", "Other cores: BATES, finocyl, moon burner, X-core (r(theta) about the axis);"),
+    ("b", "C/D-grain, rod-and-tube, and arbitrary DXF outlines (direct 2D mask);"),
+    ("b", "conical (linearly tapered core, $r_c(z) = r_{fwd} + (r_{aft}-r_{fwd})\\,z/L$, 3D SDF)."),
+    ("b", "Mask-based and conical cores support full-core ignition only (no r(theta) field)."),
 
     ("h", "10. Reported Statistics"),
     ("e", "$K_n = \\dfrac{A_b}{A_t}, \\qquad I_t = \\int F\\, dt, \\qquad I_{sp} = \\dfrac{I_t}{m_p\\, g_0}, \\qquad C_{f,del} = \\dfrac{I_t}{A_t \\int P_c\\, dt}$"),

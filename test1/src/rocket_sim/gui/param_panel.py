@@ -20,9 +20,10 @@ from PySide6.QtWidgets import (
 
 from rocket_sim import geometry
 from rocket_sim.grain_shapes import (
-    MASK_ONLY_SHAPES,
+    FULL_CORE_ONLY_SHAPES,
     BatesGrainParams,
     CGrainParams,
+    ConicalGrainParams,
     DGrainParams,
     DxfGrainParams,
     FinocylGrainParams,
@@ -33,6 +34,7 @@ from rocket_sim.grain_shapes import (
     core_boundary_polylines,
     load_dxf_core_polygon,
     validate_cgrain_params,
+    validate_conical_params,
     validate_dgrain_params,
     validate_dxf_params,
     validate_finocyl_params,
@@ -53,6 +55,7 @@ _GRAIN_VALIDATORS = {
     "dgrain": validate_dgrain_params,
     "rodtube": validate_rodtube_params,
     "dxf": validate_dxf_params,
+    "conical": validate_conical_params,
 }
 
 MM = 1.0e-3
@@ -84,7 +87,7 @@ class ParamPanel(QWidget):
         self.shape_combo = QComboBox()
         self.shape_combo.addItems(
             ["bates", "star", "finocyl", "moon", "xcore",
-             "cgrain", "dgrain", "rodtube", "dxf"])
+             "cgrain", "dgrain", "rodtube", "conical", "dxf"])
         grain_form.addRow("Shape", self.shape_combo)
 
         self.outer_diameter = _spin(2.0, 400.0, 60.0)
@@ -162,6 +165,13 @@ class ParamPanel(QWidget):
         rodtube_form.addRow("Rod diameter (mm)", self.rod_diameter)
         rodtube_form.addRow("Tube bore diameter (mm)", self.tube_bore_diameter)
 
+        self.conical_stack = QWidget()
+        conical_form = QFormLayout(self.conical_stack)
+        self.conical_fwd_diameter = _spin(1.0, 380.0, 16.0)
+        self.conical_aft_diameter = _spin(1.0, 380.0, 28.0)
+        conical_form.addRow("Forward core diameter (mm)", self.conical_fwd_diameter)
+        conical_form.addRow("Aft core diameter (mm)", self.conical_aft_diameter)
+
         # DXF core: the loaded polygon (meters, centered) is carved as the
         # port. Stored on the panel; None until a file loads.
         self._dxf_polygon = None
@@ -188,6 +198,7 @@ class ParamPanel(QWidget):
         self.shape_stack.addWidget(self.cgrain_stack)
         self.shape_stack.addWidget(self.dgrain_stack)
         self.shape_stack.addWidget(self.rodtube_stack)
+        self.shape_stack.addWidget(self.conical_stack)
         self.shape_stack.addWidget(self.dxf_stack)
         grain_form.addRow(self.shape_stack)
         self.shape_combo.currentIndexChanged.connect(self.shape_stack.setCurrentIndex)
@@ -335,6 +346,7 @@ class ParamPanel(QWidget):
             self.xcore_slot_width, self.xcore_slot_length,
             self.cgrain_slot_width, self.cgrain_slot_offset,
             self.dgrain_slot_offset, self.rod_diameter, self.tube_bore_diameter,
+            self.conical_fwd_diameter, self.conical_aft_diameter,
             self.igniter_mass, self.igniter_burn_time,
             self.throat_diameter, self.exit_diameter, self.throat_length,
             self.conv_half_angle, self.div_half_angle, self.nozzle_efficiency,
@@ -344,13 +356,14 @@ class ParamPanel(QWidget):
         )
 
     def _on_shape_changed(self, shape):
-        """Mask-only ports have no r(theta) flame-spread field: force and
-        lock full-core ignition while one is selected."""
-        mask_only = shape in MASK_ONLY_SHAPES
-        if mask_only:
+        """Shapes without a z-independent r(theta) (mask-only ports + conical)
+        have no closed-form flame-spread field: force and lock full-core
+        ignition while one is selected."""
+        full_core_only = shape in FULL_CORE_ONLY_SHAPES
+        if full_core_only:
             idx = self.ignition_mode_combo.findData("full_core")
             self.ignition_mode_combo.setCurrentIndex(idx)
-        self.ignition_mode_combo.setEnabled(not mask_only)
+        self.ignition_mode_combo.setEnabled(not full_core_only)
 
     def _update_dxf_status(self):
         """Reflect the current DXF state (name + size, or a clear message)
@@ -579,6 +592,13 @@ class ParamPanel(QWidget):
                 core_radius=self.tube_bore_diameter.value() * MM / 2.0,
                 length=grain_length,
             )
+        elif shape == "conical":
+            params = ConicalGrainParams(
+                outer_radius=outer_radius,
+                forward_core_radius=self.conical_fwd_diameter.value() * MM / 2.0,
+                aft_core_radius=self.conical_aft_diameter.value() * MM / 2.0,
+                length=grain_length,
+            )
         else:  # dxf
             if self._dxf_polygon is None:
                 QMessageBox.warning(self, "No DXF loaded",
@@ -601,7 +621,7 @@ class ParamPanel(QWidget):
             "params": params,
             # mask-only ports have no flame-spread field; the combo is
             # already forced+locked, this is programmatic defense in depth
-            "ignition_mode": ("full_core" if shape in MASK_ONLY_SHAPES
+            "ignition_mode": ("full_core" if shape in FULL_CORE_ONLY_SHAPES
                               else self.ignition_mode_combo.currentData()),
             "ignition_height_pct": self.ignition_height_pct.value(),
             "voxel_size": self.voxel_size.value() * MM,

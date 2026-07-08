@@ -182,6 +182,28 @@ class RodTubeGrainParams:
 # shapes are full-core-ignition only until the Eikonal generalization.
 MASK_ONLY_SHAPES = frozenset({"cgrain", "dgrain", "rodtube", "dxf"})
 
+# Shapes without a z-independent r(theta) (mask-only ports, plus conical
+# whose core radius varies along z): full-core ignition only.
+FULL_CORE_ONLY_SHAPES = MASK_ONLY_SHAPES | frozenset({"conical"})
+
+
+@dataclass
+class ConicalGrainParams:
+    """Linearly tapered circular core (openMotor Conical): core radius goes
+    from forward_core_radius at z=0 (head end) to aft_core_radius at
+    z=length (nozzle end)."""
+    outer_radius: float
+    forward_core_radius: float
+    aft_core_radius: float
+    length: float
+
+
+def validate_conical_params(p):
+    if p.forward_core_radius <= 0.0 or p.aft_core_radius <= 0.0:
+        raise ValueError("conical: both core radii must be > 0")
+    if max(p.forward_core_radius, p.aft_core_radius) >= p.outer_radius:
+        raise ValueError("conical: core radii must be smaller than the outer radius (web > 0)")
+
 
 @dataclass
 class DxfGrainParams:
@@ -252,6 +274,13 @@ def core_boundary_polylines(shape, params, voxel_size):
     from skimage import measure
 
     from rocket_sim import geometry
+
+    if shape == "conical":
+        # No single cross-section: export the forward and aft core circles
+        # (the two outlines that define the truncated cone).
+        theta = np.linspace(0.0, 2.0 * np.pi, 181)
+        return [np.column_stack([rc * np.cos(theta), rc * np.sin(theta)])
+                for rc in (params.forward_core_radius, params.aft_core_radius)]
 
     grid = geometry.make_grid_isotropic(params.outer_radius, params.length, voxel_size)
     x2d, y2d = grid.meshgrid_2d()
@@ -510,12 +539,31 @@ def extrude_and_cap(phi_2d, length, z):
     return np.minimum(phi_2d[:, :, None], pos_inside_z[None, None, :])
 
 
+def _conical_sdf(params, x, y, z):
+    """3D SDF for a linearly tapered (conical) circular core -- the only
+    shape whose cross-section varies along z, so it cannot use the 2D
+    extrude path. The core radius is r_c(z) = r_fwd + m z (m = slope), and
+    the cone wall's signed perpendicular distance in the (r, z) half-plane
+    is (r - r_c(z)) / sqrt(1 + m^2) (positive = solid, matching phi > 0).
+    Intersected with the axial slab [0, length] via the same min-of-
+    positive-inside-fields rule extrude_and_cap uses."""
+    validate_conical_params(params)
+    m = (params.aft_core_radius - params.forward_core_radius) / params.length
+    r2d = np.sqrt(x**2 + y**2)
+    rc_z = params.forward_core_radius + m * z            # (nz,)
+    phi_wall = (r2d[:, :, None] - rc_z[None, None, :]) / math.sqrt(1.0 + m * m)
+    pos_inside_z = np.minimum(z, params.length - z)
+    return np.minimum(phi_wall, pos_inside_z[None, None, :])
+
+
 def build_grain_sdf(shape, params, x, y, z):
     """Build the full 3D initial signed-distance field for a grain.
 
     x, y: 2D coordinate arrays (meshgrid indexing="ij") for the cross-section
     z: 1D coordinate array along the grain axis
     """
+    if shape == "conical":
+        return _conical_sdf(params, x, y, z)
     mask_2d = build_2d_cross_section_mask(shape, params, x, y)
     phi_2d = sdf_from_mask_2d(mask_2d, x[1, 0] - x[0, 0], y[0, 1] - y[0, 0])
     return extrude_and_cap(phi_2d, params.length, z)

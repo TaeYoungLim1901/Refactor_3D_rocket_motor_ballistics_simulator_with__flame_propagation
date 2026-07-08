@@ -54,6 +54,12 @@
   direct 2D mask in `_port_mask_2d`; `core_boundary_radius` RAISES for these.
   Full-core ignition only (GUI forces+locks it). dxf carries a polygon
   (meters, recentered) loaded by `load_dxf_core_polygon` (ezdxf; lazy import).
+- conical: core radius varies with z, so it CANNOT use the 2D extrude path —
+  dedicated 3D analytic SDF `_conical_sdf` (perpendicular distance to the
+  cone wall). Not in MASK_ONLY_SHAPES but IS in FULL_CORE_ONLY_SHAPES (the
+  set the GUI uses to force full-core ignition). Its cross-section changes
+  along z, so core_boundary_polylines exports the forward+aft circles.
+  build_grain_sdf branches conical BEFORE the mask path.
 - `core_boundary_polylines(shape, params, voxel)` extracts the phi=0 initial
   core outline for any shape (skimage find_contours) -- used by CSV export.
 
