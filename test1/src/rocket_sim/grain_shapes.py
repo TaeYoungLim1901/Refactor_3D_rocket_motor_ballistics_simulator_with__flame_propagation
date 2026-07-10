@@ -73,6 +73,16 @@ class XCoreGrainParams:
     length: float
 
 
+def validate_bates_params(p):
+    """BATES had no validator, so a core wider than the grain was accepted: the
+    2D mask came out all-void, m_prop and Ab were 0, and the run produced
+    numbers instead of an error."""
+    if p.core_radius <= 0.0:
+        raise ValueError("bates: core radius must be > 0")
+    if p.core_radius >= p.outer_radius:
+        raise ValueError("bates: core must stay inside the outer radius (web > 0)")
+
+
 def validate_finocyl_params(p):
     if p.core_radius <= 0.0:
         raise ValueError("finocyl: core radius must be > 0")

@@ -1,0 +1,256 @@
+"""openMotor `.ric` interop.
+
+openMotor stores grain geometry as DIAMETERS in a dict keyed by its own camelCase
+property names; we store SI radii under this project's names. The mapping lives
+here rather than in the document so it can be lossy out loud.
+
+Three shapes do not survive the trip and say so instead of guessing:
+
+  * `star` -- openMotor parameterizes it by point length and width; we use the
+    valley and tip radii plus a fillet. There is no exact conversion, and the
+    fillet has no openMotor counterpart at all.
+  * `dxf` -- openMotor's Custom Grain carries a polygon in its own units; the
+    round trip needs its `dxfUnit` handling, which Phase 3 pins from the clone.
+  * anything openMotor does not have.
+
+Property names below were transcribed from openMotor's grain modules and are
+re-verified against the pinned clone in Phase 3 (docs/openmotor_notes.md); an
+unrecognized key is preserved in `MotorConfig.ric_raw` rather than dropped, so
+importing and re-exporting a file this build does not fully understand still
+returns openMotor's own data.
+"""
+
+import yaml
+
+from rocket_sim.alerts import AlertKind, AlertLevel, SimAlert
+from rocket_sim.motor import (
+    GrainSpec, MotorConfig, NozzleSpec, SimSettings, propellant_from_dict,
+    propellant_to_dict)
+
+RIC_VERSION = (0, 4, 0)
+
+# our shape key -> openMotor type string
+GRAIN_TYPE_NAMES = {
+    "bates": "BATES",
+    "finocyl": "Finocyl",
+    "moon": "Moon Burner",
+    "xcore": "X Core",
+    "cgrain": "C Slot",
+    "dgrain": "D Grain",
+    "rodtube": "Rod and Tube",
+    "conical": "Conical",
+    "star": "Star",
+    "dxf": "Custom Grain",
+}
+_TYPE_TO_SHAPE = {v: k for k, v in GRAIN_TYPE_NAMES.items()}
+
+# Shapes whose parameters have no faithful openMotor equivalent. We write our
+# own properties under this key so the file round-trips through us, and warn
+# that openMotor will not read them.
+UNMAPPABLE_SHAPES = ("star", "dxf")
+ROCKET_SIM_PROPERTIES = "rocketSimProperties"
+
+# our field -> (openMotor property, is_diameter)
+_PROPERTY_MAPS = {
+    "bates": {"outer_radius": ("diameter", True),
+              "core_radius": ("coreDiameter", True),
+              "length": ("length", False)},
+    "finocyl": {"outer_radius": ("diameter", True),
+                "core_radius": ("coreDiameter", True),
+                "fin_count": ("numFins", False),
+                "fin_width": ("finWidth", False),
+                "fin_length": ("finLength", False),
+                "length": ("length", False)},
+    "moon": {"outer_radius": ("diameter", True),
+             "core_radius": ("coreDiameter", True),
+             "core_offset": ("coreOffset", False),
+             "length": ("length", False)},
+    "xcore": {"outer_radius": ("diameter", True),
+              "slot_width": ("slotWidth", False),
+              "slot_length": ("slotLength", False),
+              "length": ("length", False)},
+    "cgrain": {"outer_radius": ("diameter", True),
+               "slot_width": ("slotWidth", False),
+               "slot_offset": ("slotOffset", False),
+               "length": ("length", False)},
+    "dgrain": {"outer_radius": ("diameter", True),
+               "slot_offset": ("slotOffset", False),
+               "length": ("length", False)},
+    "rodtube": {"outer_radius": ("diameter", True),
+                "rod_radius": ("rodDiameter", True),
+                "core_radius": ("coreDiameter", True),
+                "length": ("length", False)},
+    "conical": {"outer_radius": ("diameter", True),
+                "forward_core_radius": ("forwardCoreDiameter", True),
+                "aft_core_radius": ("aftCoreDiameter", True),
+                "length": ("length", False)},
+}
+
+_NOZZLE_MAP = {
+    "throat_diameter": "throat",
+    "exit_diameter": "exit",
+    "throat_length": "throatLength",
+    "div_angle_deg": "divAngle",
+    "conv_angle_deg": "convAngle",
+    "efficiency": "efficiency",
+    "erosion_coeff": "erosionCoeff",
+    "slag_coeff": "slagCoeff",
+}
+
+_CONFIG_MAP = {
+    "amb_pressure": "ambPressure",
+    "timestep": "timestep",
+    "burnout_web_thres": "burnoutWebThres",
+    "map_dim": "mapDim",
+    "max_pressure": "maxPressure",
+    "max_mass_flux": "maxMassFlux",
+    "min_port_throat": "minPortThroat",
+    "igniter_pressure": "igniterPressure",
+}
+
+
+def _grain_to_ric(grain, index):
+    where = f"grain {index + 1}"
+    if grain.type in UNMAPPABLE_SHAPES:
+        # Do not fake openMotor's property names for a shape we parameterize
+        # differently -- it would import as a silently different grain.
+        alert = SimAlert(
+            AlertLevel.WARNING, AlertKind.GEOMETRY,
+            f"openMotor parameterizes {GRAIN_TYPE_NAMES[grain.type]} differently; "
+            f"this grain is written under {ROCKET_SIM_PROPERTIES!r} and openMotor "
+            f"will not load it", where)
+        properties = {ROCKET_SIM_PROPERTIES: dict(grain.properties),
+                      "inhibitedEnds": grain.inhibited_ends}
+        return {"type": GRAIN_TYPE_NAMES[grain.type], "properties": properties}, [alert]
+
+    properties = {}
+    for ours, (theirs, is_diameter) in _PROPERTY_MAPS[grain.type].items():
+        value = grain.properties[ours]
+        properties[theirs] = value * 2.0 if is_diameter else value
+    properties["inhibitedEnds"] = grain.inhibited_ends
+    return {"type": GRAIN_TYPE_NAMES[grain.type], "properties": properties}, []
+
+
+def _grain_from_ric(entry, index):
+    where = f"grain {index + 1}"
+    ric_type = entry["type"]
+    if ric_type not in _TYPE_TO_SHAPE:
+        raise ValueError(f"{where}: unsupported openMotor grain type {ric_type!r} "
+                         f"(End Burner arrives with the 0D engine)")
+    shape = _TYPE_TO_SHAPE[ric_type]
+    incoming = dict(entry["properties"])
+    inhibited = incoming.pop("inhibitedEnds", "Neither")
+
+    if shape in UNMAPPABLE_SHAPES:
+        if ROCKET_SIM_PROPERTIES not in incoming:
+            raise ValueError(
+                f"{where}: {ric_type} written by openMotor cannot be imported -- "
+                f"its parameters do not map onto ours (see fileio/ric.py)")
+        return GrainSpec(type=shape, properties=dict(incoming[ROCKET_SIM_PROPERTIES]),
+                         inhibited_ends=inhibited)
+
+    properties = {}
+    for ours, (theirs, is_diameter) in _PROPERTY_MAPS[shape].items():
+        if theirs not in incoming:
+            raise ValueError(f"{where}: {ric_type} is missing {theirs!r}")
+        value = incoming.pop(theirs)
+        properties[ours] = value / 2.0 if is_diameter else value
+    return GrainSpec(type=shape, properties=properties, inhibited_ends=inhibited)
+
+
+def to_dict(config):
+    """(ric document, alerts). Warnings name every field openMotor will not
+    understand; nothing is dropped silently."""
+    alerts = []
+    grains = []
+    for i, grain in enumerate(config.grains):
+        entry, grain_alerts = _grain_to_ric(grain, i)
+        grains.append(entry)
+        alerts.extend(grain_alerts)
+
+    settings = vars(config.settings)
+    ric_config = {theirs: settings[ours] for ours, theirs in _CONFIG_MAP.items()}
+    # openMotor stores this threshold as a percentage of peak thrust.
+    ric_config["burnoutThrustThres"] = settings["burnout_thrust_thres"] * 100.0
+
+    nozzle = vars(config.nozzle)
+    doc = {
+        "version": list(RIC_VERSION),
+        "type": "motor",
+        "data": {
+            "config": {**config.ric_raw.get("config", {}), **ric_config},
+            "nozzle": {**config.ric_raw.get("nozzle", {}),
+                       **{theirs: nozzle[ours] for ours, theirs in _NOZZLE_MAP.items()}},
+            "propellant": propellant_to_dict(config.propellant),
+            "grains": grains,
+        },
+    }
+    alerts.append(SimAlert(
+        AlertLevel.MESSAGE, AlertKind.VALUE,
+        "engine choice, 3D grid settings, igniter, erosive flag, Cd and c* "
+        "efficiency have no .ric field and are not exported"))
+    return doc, alerts
+
+
+def from_dict(doc):
+    version = tuple(doc.get("version", RIC_VERSION))
+    if version[0] > RIC_VERSION[0] or (version[0] == RIC_VERSION[0]
+                                       and version[1] > RIC_VERSION[1]):
+        raise ValueError(f"openMotor file version {version} is newer than the "
+                         f"{RIC_VERSION} this build reads")
+    data = doc["data"]
+
+    incoming_config = dict(data.get("config", {}))
+    settings = SimSettings()
+    for ours, theirs in _CONFIG_MAP.items():
+        if theirs in incoming_config:
+            setattr(settings, ours, incoming_config.pop(theirs))
+    if "burnoutThrustThres" in incoming_config:
+        settings.burnout_thrust_thres = incoming_config.pop("burnoutThrustThres") / 100.0
+
+    incoming_nozzle = dict(data.get("nozzle", {}))
+    nozzle = NozzleSpec()
+    for ours, theirs in _NOZZLE_MAP.items():
+        if theirs in incoming_nozzle:
+            setattr(nozzle, ours, incoming_nozzle.pop(theirs))
+
+    config = MotorConfig(
+        grains=[_grain_from_ric(g, i) for i, g in enumerate(data["grains"])],
+        nozzle=nozzle,
+        settings=settings,
+        propellant=propellant_from_dict(data["propellant"]),
+    )
+    # An imported .ric describes an openMotor motor, so it opens in the mode
+    # that reproduces openMotor: quasi-steady, no c* efficiency, no erosion.
+    config.rsim.engine = "0d_qs"
+    config.rsim.cstar_eff = 1.0
+    config.rsim.erosive_enabled = False
+    # Anything this build does not model, kept so export gives it back.
+    leftovers = {k: v for k, v in
+                 (("config", incoming_config), ("nozzle", incoming_nozzle)) if v}
+    config.ric_raw = leftovers
+    return config
+
+
+def dumps(config):
+    doc, alerts = to_dict(config)
+    return yaml.safe_dump(doc, sort_keys=False, default_flow_style=False), alerts
+
+
+def loads(text):
+    doc = yaml.safe_load(text)
+    if not isinstance(doc, dict) or doc.get("type") != "motor":
+        raise ValueError("not an openMotor .ric motor file")
+    return from_dict(doc)
+
+
+def save(config, path):
+    text, alerts = dumps(config)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return alerts
+
+
+def load(path):
+    with open(path, encoding="utf-8") as handle:
+        return loads(handle.read())

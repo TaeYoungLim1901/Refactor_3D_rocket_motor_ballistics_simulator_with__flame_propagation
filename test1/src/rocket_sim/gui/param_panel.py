@@ -32,6 +32,7 @@ from rocket_sim.grain_shapes import (
     XCoreGrainParams,
     core_boundary_polylines,
     load_dxf_core_polygon,
+    validate_bates_params,
     validate_cgrain_params,
     validate_conical_params,
     validate_dgrain_params,
@@ -48,6 +49,7 @@ from rocket_sim.propellant import (
 # get_config() runs the matching validator after building the params
 # dataclass; a ValueError becomes a warning dialog + aborted configure.
 _GRAIN_VALIDATORS = {
+    "bates": validate_bates_params,
     "star": validate_star_params,
     "finocyl": validate_finocyl_params,
     "moon": validate_moon_params,

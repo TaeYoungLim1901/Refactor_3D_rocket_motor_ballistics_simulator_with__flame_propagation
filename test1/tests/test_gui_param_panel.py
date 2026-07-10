@@ -16,7 +16,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from rocket_sim.gui.param_panel import ParamPanel
+from rocket_sim.gui.param_panel import _GRAIN_VALIDATORS, ParamPanel
+from rocket_sim.motor import GRAIN_TYPES
 from rocket_sim.propellant import BUILTIN_PROPELLANTS, DEFAULT_PROPELLANT_NAME
 
 
@@ -28,6 +29,16 @@ def app():
 @pytest.fixture
 def panel(app):
     return ParamPanel()
+
+
+def test_the_gui_validates_every_shape_the_document_knows(panel):
+    """A shape offered in the combo but missing from _GRAIN_VALIDATORS accepts
+    impossible geometry silently -- BATES did exactly that."""
+    offered = {panel.shape_combo.itemText(i)
+               for i in range(panel.shape_combo.count())}
+    assert offered == set(GRAIN_TYPES)
+    for shape, (_, validator) in GRAIN_TYPES.items():
+        assert _GRAIN_VALIDATORS[shape] is validator, shape
 
 
 def test_every_builtin_propellant_is_offered(panel):

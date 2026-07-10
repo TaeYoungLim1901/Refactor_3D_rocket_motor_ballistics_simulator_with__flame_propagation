@@ -140,6 +140,20 @@ Known cosmetic issue (pre-existing, untouched): `stats_panel`'s `kn_init` is
   sub-cell-accurate reinit (research-grade, touches the frozen levelset
   kernels). Backlogged.
 
+## Motor document (motor.py / fileio/)
+- `MotorConfig` is the single description of a motor: grains, nozzle, settings,
+  propellant, and an `rsim` block for what openMotor has no field for. It
+  imports no Qt and holds no numpy except a DXF polygon.
+- Grain `properties` use OUR SI radius field names, not openMotor's diameters:
+  star's parameterization genuinely differs, so a shared schema is impossible.
+  `fileio/ric.py` owns the lossy conversion and warns; it REFUSES an openMotor
+  star rather than guessing. Unknown .ric keys survive in `ric_raw`.
+- Every grain type must have a validator in `motor.GRAIN_TYPES` and the GUI's
+  `_GRAIN_VALIDATORS` (a test pins them equal). BATES had none, and a core
+  wider than the grain simulated to zero mass without complaint.
+- `alerts.SimAlert` is reported, not raised: ERROR blocks a run, WARNING does
+  not. Validation never raises for user-entered geometry.
+
 ## Grain shapes
 - Star-shaped-about-axis (bates, star, finocyl, moon, xcore): implemented via
   `core_boundary_radius` (r(theta)); shared with ignition.py.

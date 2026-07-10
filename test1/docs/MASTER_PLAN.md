@@ -19,8 +19,8 @@
 | **1.7** | **inhibited mask를 OD로 (동결 추진제 제거)** | **S** | **USER** | ✅ 역적 수렴 | (this) |
 | 1.3 | erosive_enabled 기본 OFF (물리 변경) | S | USER | ✅ | (this) |
 | 1.4 | GUI 최소 노출 (추진제 콤보 + erosive 체크) | S | USER | ✅ Phase 1 완료 | (this) |
-| 2.1 | motor.py + alerts.py + fileio/rsim.py | M | headless | ⬜ | |
-| 2.2 | fileio/ric.py (.ric 왕복) | M | headless | ⬜ | |
+| 2.1 | motor.py + alerts.py + fileio/rsim.py | M | headless | ✅ | (this) |
+| 2.2 | fileio/ric.py (.ric 왕복) | M | headless | ✅ | (this) |
 | 3.1 | openMotor 비교 하니스 + 골든 10종 + notes | L | headless | ⬜ | |
 | 4.1 | regression2d.py + EndBurner 파라미터 | L | headless | ⬜ | |
 | 4.2 | sim0d.py quasi-steady + CLI + BATES 패리티 | L | headless | ⬜ | |
@@ -312,9 +312,20 @@ Nakka - KNSB 5탭 (SI; k=1.1361, t=1520, m=39.9 공통):
 peak Pc 8.255 → 8.140 MPa, 총역적 663.3 → 582.7 N·s (−12.1%), Delivered ISP 147.7 → 136.5 s,
 mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 → ±2%.
 
-### Phase 2 — 모터 문서 & 파일 I/O
-- **2.1 (M)** `motor.py` + `alerts.py` + `fileio/rsim.py` 왕복 + 테스트/샘플. Gate: headless.
-- **2.2 (M)** `fileio/ric.py` import/export + 왕복 테스트(YAML 정규화 동등성). 실제 openMotor 파일 최종 검증은 Phase 3. Gate: headless.
+### Phase 2 — 모터 문서 & 파일 I/O (완료)
+- **2.1 (M, 완료)** `alerts.py`(SimAlert: ERROR/WARNING/MESSAGE × GEOMETRY/CONSTRAINT/VALUE),
+  `motor.py`(GrainSpec/NozzleSpec/SimSettings/RsimExtras/MotorConfig + `default_motor()`),
+  `fileio/rsim.py`(YAML, 버전 + `_MIGRATIONS` 훅).
+  **§4 스키마에서 의도적 이탈**: `.rsim`의 `data.grains[].properties`는 openMotor의 diameter/camelCase가 아니라
+  **우리 dataclass의 SI 반경 필드명**을 그대로 쓴다. star는 파라미터화가 근본적으로 달라(우리: 밸리/팁 반경+필렛,
+  openMotor: pointLength/pointWidth) 공통 스키마가 불가능하므로, 손실 변환은 경고를 낼 수 있는 `ric.py`에 격리.
+  **부수 버그 수정**: BATES에 검증자가 없어 `core_radius >= outer_radius`가 통과했고, 이때 m_prop=0·Ab=0인 채로
+  시뮬레이션이 조용히 돌아 무의미한 값을 냈다. `validate_bates_params` 신설 + GUI `_GRAIN_VALIDATORS` 등록.
+- **2.2 (M, 완료)** `fileio/ric.py`. 직경↔반경, camelCase 매핑, `burnoutThrustThres` %↔분수 변환.
+  임포트 시 엔진을 `0d_qs` + `cstar_eff=1.0` + `erosive=False`로 고정(openMotor 충실 재현 모드).
+  **손실 지점은 침묵하지 않는다**: star/dxf는 `rocketSimProperties` 키로 우리 값을 쓰고 경고,
+  openMotor가 쓴 Star는 임포트 시 **거부**(추측 금지). 미지 키는 `MotorConfig.ric_raw`로 무손실 왕복.
+  누락 속성·미지 타입·상위 버전은 모두 예외. 속성명은 Phase 3에서 핀 클론으로 재검증할 것.
 
 ### Phase 3 — openMotor 비교 하니스 (0D 엔진보다 먼저: 골든이 TDD를 견인)
 - **3.1 (L)** `tools/openmotor_compare/`: `clone.ps1`(staging 클론, 커밋 해시 `PINNED_COMMIT.txt` 핀),
