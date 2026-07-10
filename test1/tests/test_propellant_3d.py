@@ -39,7 +39,10 @@ def test_default_is_the_legacy_propellant():
     sim = _sim()
     assert sim.propellant is get_propellant(LEGACY_KNSB_NAME)
     assert sim.rho_p == 1841.0
-    assert (sim.gamma, sim.r_gas, sim.t0) == (1.13, 200.0, 1600.0)
+    assert (sim.gamma, sim.t0) == (1.13, 1600.0)
+    # r_gas comes back as R_UNIVERSAL / (R_UNIVERSAL / 200): exactly 200 while
+    # R_UNIVERSAL was the incorrect 8314.0, one ulp high with the real value.
+    assert sim.r_gas == pytest.approx(200.0, rel=1e-15)
 
 
 def test_passing_the_legacy_propellant_explicitly_is_bit_identical():

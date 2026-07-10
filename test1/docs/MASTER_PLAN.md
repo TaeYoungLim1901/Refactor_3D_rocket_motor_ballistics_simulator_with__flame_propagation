@@ -4,15 +4,14 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: **Step 3.2** (Phase 0/1/2 및 3.1 완료)
+## ▶ 다음에 할 일: **Step 4.1** (Phase 0/1/2/3 완료)
 
-Step 3.1이 핀 클론에서 확정한 사실 때문에 **작은 물리 정정 커밋**이 하나 필요하다:
-`motorlib/constants.py`의 `gasConstant`는 **8314.462618**(CODATA)이지 8314.0이 아니다.
-§4가 "openMotor는 절단값을 쓰므로 우리도 8314.0"이라 단정한 것은 **사실과 반대**였고,
-"openMotor와 일치"라는 원래 의도를 지키려면 `propellant.R_UNIVERSAL`을 고쳐야 한다.
-근거·수치는 `docs/openmotor_notes.md` §1. 3D 골든 3종 재생성이 따른다 (peak Pc **+0.0030%**).
+Phase 3이 남긴 것: `docs/openmotor_notes.md`가 openMotor의 상수·의미론·속성명 전사본이고,
+`tests/golden/openmotor/*.csv` 10종이 0D 엔진의 TDD 타깃이다. 4.1을 시작하기 전에 notes §8
+("Phase 4가 가져가야 할 것")을 읽을 것 — 특히 `burnout_web_thres = 2.54e-5`,
+`mass` 채널의 한 스텝 지연, `FmmGrain.faceArea`의 savgol 평활.
 
-현재 상태: 테스트 **177개 통과**, 3D 골든 3종(비트 동일 유지) + openMotor 골든 10종.
+현재 상태: 테스트 **187개 통과**, 3D 골든 3종(3.2에서 재생성) + openMotor 골든 10종.
 
 ## 상태 체크리스트
 
@@ -32,8 +31,8 @@ Step 3.1이 핀 클론에서 확정한 사실 때문에 **작은 물리 정정 �
 | 2.1 | motor.py + alerts.py + fileio/rsim.py | M | headless | ✅ | cfbadd0 |
 | 2.2 | fileio/ric.py (.ric 왕복) | M | headless | ✅ | cfbadd0 |
 | 3.1 | openMotor 비교 하니스 + 골든 10종 + notes | L | headless | ✅ | |
-| 3.2 | R_UNIVERSAL → 8314.462618 (물리 정정) | S | headless | ⬜ **← 여기** | |
-| 4.1 | regression2d.py + EndBurner 파라미터 | L | headless | ⬜ | |
+| 3.2 | R_UNIVERSAL → 8314.462618 (물리 정정) | S | headless | ✅ | |
+| 4.1 | regression2d.py + EndBurner 파라미터 | L | headless | ⬜ **← 여기** | |
 | 4.2 | sim0d.py quasi-steady + CLI + BATES 패리티 | L | headless | ⬜ | |
 | 4.3 | multi-grain 패리티 10종 + massFlux 체인 | M | headless | ⬜ | |
 | 4.4 | 0D transient-ODE 변형 | M | USER(Phase말) | ⬜ | |
@@ -376,9 +375,18 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   `reg[k]-reg[k-1] == dt·r(P[k-1])`를 상대오차 **1e-15** 이내로 확인한다 — 탭 데이터 전사, 탭 선택
   규칙, 직전-스텝-압력 규약을 한꺼번에 고정한다. 각 노즐 목은 피크 Pc가 추진제 탭 구간 안에 들도록
   크기를 잡았다(그러지 않으면 골든이 최근접 탭 **외삽**을 시험하게 된다).
-- **3.2 (S, 물리 정정)** `propellant.R_UNIVERSAL`: 8314.0 → **8314.462618**.
-  실측(`bates_single` 골든의 kn→pressure 폐합): 8314.0에서 최대 상대오차 **5.851e-5**(계통),
-  8314.462618에서 **3.459e-16**(반올림 한계). 3D 골든 3종 재생성. Gate: headless.
+- **3.2 (S, 완료, 물리 정정)** `propellant.R_UNIVERSAL`: 8314.0 → **8314.462618**.
+  **효과 (Nakka/MIT/RCS 탭)**: `bates_single` 골든의 kn→pressure 폐합에서 최대 상대오차
+  **5.851e-5 → 3.459e-16**. `test_openmotor_goldens.py`가 10종 전부를 rtol 1e-12로 고정.
+  KNSB c*_ideal 885.127 → 885.152 m/s.
+  **효과 (legacy KNSB, 3D 골든이 쓰는 것)**: `c_star_ideal`는 **비트 동일**(891.440106864413).
+  바뀌는 것은 `r_gas` **1 ulp**뿐(200.0 → 200.00000000000003), 이것이 챔버 ODE로 들어간다.
+  **3D 골든 실측 편차**: peak Pc **+0.00013 / −0.00038 / 0.0 %**, peak F **+0.00013 / −0.00040 / 0.0 %**,
+  총역적 **+0.0 / −0.00012 / +0.0 %**, 연소시간 **불변**(75/73/69 스텝 그대로).
+  단, 개별 샘플의 최대 상대편차는 **6.5e-5(vc) / 9.5e-4(thrust, 테일오프) / 1.3e-7**로,
+  1 ulp가 75 매크로 스텝에 걸쳐 증폭된 것이다(솔버는 결정론적 — 동일 코드 2회 실행이 비트 동일).
+  코딩 전 예측 "+0.0030%"는 **틀렸다**: 3D 베이스라인은 Nakka가 아니라 legacy KNSB를 쓰므로
+  c\*는 아예 움직이지 않는다. 골든 diff의 크기를 물리 변화의 크기로 읽지 말 것. Gate: headless.
 
 ### Phase 4 — 0D 엔진
 - **4.1 (L)** `regression2d.py` + `grain_shapes.EndBurnerGrainParams`(0D 전용):

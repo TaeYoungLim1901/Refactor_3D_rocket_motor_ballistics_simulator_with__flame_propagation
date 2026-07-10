@@ -71,12 +71,25 @@ Known cosmetic issue (pre-existing, untouched): `stats_panel`'s `kn_init` is
   `propellant.py` (ballistics re-exports it); propellant.py must never import
   ballistics.
 - Propellant data lives in `propellant.py` (tabbed, SI, openMotor-compatible),
-  NOT in constants.py. `R_UNIVERSAL = 8314.0` deliberately matches openMotor's
-  truncated value rather than CODATA. Tab boundaries use strict `<`, so a
+  NOT in constants.py. `R_UNIVERSAL = 8314.462618` is openMotor's
+  `motorlib.constants.gasConstant`, read off the pinned clone. It was 8314.0,
+  on the belief that openMotor truncated; it does not. Tab boundaries use strict `<`, so a
   pressure exactly on one belongs to no tab and falls back to the nearest
   (lower tab wins ties) — openMotor's behavior, reproduced on purpose.
-  `KNSB (legacy)` reproduces the old scalar constants exactly (R=200 round-
-  trips through m = 8314/200); keep it that way or the goldens move.
+  `KNSB (legacy)` reproduces the old scalar constants: `m = R_UNIVERSAL / 200`,
+  and `r_gas` back out one ulp high (200.00000000000003) since 8314.462618 does
+  not divide as cleanly as 8314.0 did. Its `c_star_ideal` is unaffected (the
+  two round to the same double).
+- **A 1-ulp input change moves the 3D goldens by ~1e-3.** That single ulp of
+  `r_gas` feeds the chamber ODE, and 75 coupled macro steps of ODE + marching
+  cubes + reinit amplify it to 9.5e-4 relative on late-burn thrust (peak Pc and
+  impulse move < 1.3e-6). The solver is deterministic — two runs are bit-for-bit
+  — so this is chaos, not noise. Consequence: `rtol=1e-12` in
+  `test_3d_regression.py` detects *any* floating-point-level change, which is
+  the intent, but **never read the size of a golden diff as the size of a
+  physics change.** Late-burn thrust is near zero, so its relative error is the
+  loudest and the least meaningful. Quantify physics with peak Pc, impulse and
+  burn time.
 - `burn_rate.saint_robert_si(p, a_si, n)` is the ONE definition of the law;
   `PropellantTab.burn_rate` and `quasi1d` both call it. `burn_rate_m_per_s`
   is only the spec-unit (mm/s per MPa^n) wrapper for the legacy preset.

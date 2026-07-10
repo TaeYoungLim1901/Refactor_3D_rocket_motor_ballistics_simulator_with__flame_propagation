@@ -22,12 +22,15 @@ def test_legacy_propellant_reproduces_the_old_burn_rate_law():
     assert legacy.density == 1841.0
 
 
-def test_legacy_gas_constant_round_trips_exactly():
+def test_legacy_gas_constant_round_trips_to_within_one_ulp():
     """r_gas is derived from molar mass, so the legacy R=200 must survive the
-    round trip bit-for-bit or the legacy c* would shift."""
+    round trip or the legacy c* would shift. R_UNIVERSAL / (R_UNIVERSAL / 200)
+    was exactly 200 back when R_UNIVERSAL was the (incorrect) 8314.0; with the
+    real 8314.462618 it is one ulp high, which is 5 orders of magnitude below
+    the goldens' tolerance."""
     tab = get_propellant(LEGACY_KNSB_NAME).tabs[0]
     assert tab.m == R_UNIVERSAL / R_GAS
-    assert tab.r_gas == R_GAS
+    assert tab.r_gas == pytest.approx(R_GAS, rel=1e-15)
     assert tab.k == GAMMA and tab.t == T0_CHAMBER
 
 
@@ -52,7 +55,8 @@ def test_nakka_knsb_is_the_default_and_carries_five_tabs():
     knsb = get_propellant(DEFAULT_PROPELLANT_NAME)
     assert knsb.density == 1750.0
     assert len(knsb.tabs) == 5
-    assert knsb.tabs[0].c_star_ideal == pytest.approx(885.127, abs=1e-3)
+    # 885.127 under the old, incorrect R_UNIVERSAL = 8314.0.
+    assert knsb.tabs[0].c_star_ideal == pytest.approx(885.152, abs=1e-3)
     # Every tab shares the thermochemistry; only (a, n) vary with pressure.
     assert {(t.k, t.t, t.m) for t in knsb.tabs} == {(1.1361, 1520.0, 39.9)}
 

@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from rocket_sim.propellant import get_propellant
+from rocket_sim.propellant import c_star_ideal, get_propellant
 
 GOLDEN_DIR = Path(__file__).parent / "golden" / "openmotor"
 PINNED_COMMIT = (Path(__file__).parent.parent / "tools" / "openmotor_compare"
@@ -69,6 +69,42 @@ def test_peak_pressure_stayed_inside_the_propellants_fitted_tabs(case):
     nearest-tab extrapolation, not its burn-rate law. gen_golden.py sizes each
     throat to avoid that; this keeps it true."""
     assert _manifest()["cases"][case]["tabsVisited"]
+
+
+def _pressure_from_kn(propellant, kn):
+    """openMotor's Propellant.getPressureFromKn: solve
+
+        Pc = (Kn rho_p a c*_ideal)^(1/(1-n))
+
+    once per tab and keep the tab whose own pressure interval contains its own
+    answer. No c* efficiency appears -- openMotor has no such concept.
+    """
+    nearest = None
+    for tab in propellant.tabs:
+        pressure = (kn * propellant.density * tab.a
+                    * c_star_ideal(tab.k, tab.r_gas, tab.t)) ** (1.0 / (1.0 - tab.n))
+        if tab.min_pressure < pressure < tab.max_pressure:
+            return pressure
+        error = min(abs(tab.min_pressure - pressure), abs(pressure - tab.max_pressure))
+        if nearest is None or error < nearest[0]:
+            nearest = (error, pressure)
+    return nearest[1]
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_our_c_star_reproduces_openmotors_pressure_closure(case):
+    """The chamber closure is the one place R_UNIVERSAL shows up, and openMotor
+    uses CODATA's 8314.462618. Carrying the truncated 8314.0 -- as this project
+    did through Step 3.1, believing it matched openMotor -- left a systematic
+    5.9e-5 error here (c* scales as sqrt(R), and the n=0.5245 tab amplifies
+    that by 1/(1-n) = 2.10). With the right constant it is round-off."""
+    manifest = _manifest()["cases"][case]
+    propellant = get_propellant(manifest["propellant"])
+    # Skip the first and last samples: Kn there is taken before ignition and
+    # after the thrust cutoff, where openMotor's own channels disagree.
+    for row in _rows(case)[1:-1]:
+        assert _pressure_from_kn(propellant, row["kn"]) == pytest.approx(
+            row["pressure"], rel=1e-12)
 
 
 @pytest.mark.parametrize("case", CASES)

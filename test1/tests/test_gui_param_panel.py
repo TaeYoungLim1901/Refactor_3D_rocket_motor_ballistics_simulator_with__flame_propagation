@@ -75,4 +75,5 @@ def test_summary_tracks_the_selection(panel):
     assert "1800" in text and "1 tab" in text
     panel.propellant_combo.setCurrentText("Nakka - KNSB")
     text = panel.propellant_summary.text()
-    assert "1750" in text and "5 tabs" in text and "885.1" in text
+    # 885.1 back when R_UNIVERSAL was the incorrect 8314.0.
+    assert "1750" in text and "5 tabs" in text and "885.2" in text

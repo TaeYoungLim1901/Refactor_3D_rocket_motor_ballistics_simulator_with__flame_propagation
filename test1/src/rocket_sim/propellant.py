@@ -29,10 +29,14 @@ from rocket_sim.burn_rate import burn_rate_coefficient_si, saint_robert_si
 from rocket_sim.constants import (
     GAMMA, KNSB_A_MM_S_MPA, KNSB_N, KNSB_RHO_P, R_GAS, T0_CHAMBER)
 
-# openMotor's `8314 / molarMass`. The CODATA value is 8314.462, but matching
-# openMotor bit-for-bit matters more than the 6th significant figure of a
-# quantity whose T0 is uncertain by tens of kelvin.
-R_UNIVERSAL = 8314.0
+# openMotor's `motorlib.constants.gasConstant`, in J/(kmol*K), used as
+# `gasConstant / molarMass` with the molar mass in g/mol. This is the CODATA
+# value; an earlier reading of openMotor claimed it truncated to 8314.0, and
+# that was simply wrong. The difference is worth 5.9e-5 of relative error in
+# the Kn -> Pc closure, measured against tests/golden/openmotor/bates_single
+# (docs/openmotor_notes.md, section 1) -- small, but systematic, and there is
+# no reason to carry it.
+R_UNIVERSAL = 8314.462618
 
 
 def c_star_ideal(gamma, r_gas, t0):
@@ -228,8 +232,11 @@ _RCS = (
 
 # This project's original hardcoded KNSB, kept so every pre-refactor result
 # stays reproducible. a is converted through the same helper the old scalar
-# path used, and the molar mass is back-derived from R_GAS = 200 J/(kg*K)
-# (which round-trips exactly in IEEE-754), so c*_ideal is unchanged.
+# path used, and the molar mass is back-derived from R_GAS = 200 J/(kg*K).
+# With R_UNIVERSAL = 8314.0 that division round-tripped exactly; with the true
+# 8314.462618 it lands one ulp high (200.00000000000003), moving legacy
+# c*_ideal by 7e-17 relative -- five orders of magnitude under the goldens'
+# 1e-12 tolerance, and legacy is not the default propellant.
 LEGACY_KNSB_NAME = "KNSB (legacy)"
 _KNSB_LEGACY = Propellant(
     LEGACY_KNSB_NAME, KNSB_RHO_P,
