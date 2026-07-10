@@ -13,7 +13,7 @@ import math
 import numpy as np
 import pytest
 
-from rocket_sim import geometry, levelset
+from rocket_sim import ballistics, geometry, levelset
 from rocket_sim.ballistics import SimulationState
 from rocket_sim.grain_shapes import BatesGrainParams
 
@@ -195,6 +195,87 @@ def test_nearly_all_loaded_propellant_burns():
     exact = math.pi * (R**2 - RC**2) * L * sim.rho_p
     assert sim.m_prop == pytest.approx(exact, rel=0.02)
     assert sim.mass_consumed / sim.m_prop > 0.95     # was 0.853
+
+
+# --------------------------------------------------------------------------
+# The nozzle side of the ledger (Step 4.5).
+#
+# `mass_balance_ratio` compares the chamber's SOURCE against the grain's loss.
+# It says nothing about the chamber's OUTLET, and that is where the mass used to
+# go missing: `step` re-measured Vc between macro steps but carried rho_c across
+# unchanged, so the gas already in the chamber never expanded into the volume
+# the front had vacated. Every step invented rho_c * dVc of gas -- the right
+# term with the wrong sign -- and the nozzle ejected 0.773% more mass than the
+# grain generated. Two errors were cancelling again: that surplus was masking
+# the ~1% by which the smoothed-Heaviside source reads under the voxel-counted
+# consumption (which is what mass_balance_ratio measures, and it did not move).
+# --------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def reference_burn():
+    """One reference BATES burn, with every chamber-ODE call recorded."""
+    calls = []
+    real = ballistics.integrate_ballistics_step
+
+    def spy(rho_c0, m_gen_total, ab, At, vc, dt, **kwargs):
+        calls.append((vc, kwargs.get("v_dot", 0.0), dt))
+        return real(rho_c0, m_gen_total, ab, At, vc, dt, **kwargs)
+
+    grid = geometry.make_grid_isotropic(R, L, 1.0e-3)
+    sim = SimulationState("bates", _PARAMS, grid, 0.0, math.pi / 4.0 * 0.00618**2,
+                          6.0, cstar_eff=0.976, div_angle_deg=12.0, igniter_mass=0.0)
+    volumes, burning_area, generated, ejected, times = [sim.vc], [sim.ab], [0.0], [0.0], [0.0]
+
+    ballistics.integrate_ballistics_step = spy
+    try:
+        while sim.t < 5.0:
+            # Record the final step too, so there is exactly one ODE call per
+            # recorded volume -- run_simulation drops it, this must not.
+            alive = sim.step(0.05)
+            volumes.append(sim.vc)
+            burning_area.append(sim.ab)
+            generated.append(sim.m_gen)
+            ejected.append(sim.m_out)
+            times.append(sim.t)
+            if not alive:
+                break
+    finally:
+        ballistics.integrate_ballistics_step = real
+
+    return dict(sim=sim, calls=calls, vc=volumes, ab=burning_area,
+                t=np.array(times), m_gen=np.array(generated), m_out=np.array(ejected))
+
+
+def test_the_gas_volume_is_continuous_across_macro_steps(reference_burn):
+    """Vc(t) = vc + v_dot*t must land exactly where the next step starts. If it
+    does not, the leftover volume appears at fixed rho_c between steps, and that
+    is precisely the leak: gas mass rho_c*Vc rises without a source.
+    """
+    calls, volumes = reference_burn["calls"], reference_burn["vc"]
+    assert len(calls) == len(volumes) - 1
+    for (vc_start, v_dot, dt), vc_end in zip(calls, volumes[1:]):
+        assert vc_start + v_dot * dt == pytest.approx(vc_end, rel=1e-12)
+
+
+def test_blowdown_freezes_the_gas_volume(reference_burn):
+    """With the grain consumed Vc really is constant, so v_dot is exactly zero
+    -- which is also the bit-identical reduction of the rhs."""
+    calls, areas = reference_burn["calls"], reference_burn["ab"]
+    tail = [call for call, ab in zip(calls, areas[1:]) if ab == 0.0]
+    assert len(tail) >= 2
+    assert all(v_dot == 0.0 for _, v_dot, _ in tail)
+
+
+def test_the_nozzle_ejects_no_more_mass_than_the_grain_generates(reference_burn):
+    """The ledger this whole module is named for, read at the outlet. It stood
+    at 1.00773 before Step 4.5. What is left is trapezoidal quadrature on 60-odd
+    samples (the sub-dt blowdown steps are sampled coarsest of all), not a
+    source: the scheme conserves rho_c*Vc by construction, as the continuity
+    test above shows.
+    """
+    burn = reference_burn
+    ratio = np.trapezoid(burn["m_out"], burn["t"]) / np.trapezoid(burn["m_gen"], burn["t"])
+    assert ratio == pytest.approx(1.0, abs=5.0e-3)
 
 
 def test_mass_balance_ratio_is_nan_before_anything_burns():

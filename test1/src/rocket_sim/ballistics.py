@@ -123,14 +123,13 @@ def chamber_pressure_ode_rhs(t, y, m_gen_total, At, vc, c_star, r_gas, t0, cd=1.
     The `- rho_c * v_dot` is the gas already in the chamber expanding into the
     volume the grain gave up; with m_gen_total = rho_p*Ab*r it turns the source
     into Sutton's (rho_p - rho_c)*Ab*r. Dropping it does not merely neglect a
-    term -- it carries that term with the WRONG SIGN, feeding the chamber
-    rho_c*dVc/dt of gas from nowhere (~0.8% of the propellant mass over a
-    reference BATES burn, measured against tests/golden/baseline_3d_bates.csv).
+    term -- an engine that then advances Vc between steps at fixed rho_c carries
+    that term with the WRONG SIGN, feeding the chamber rho_c*dVc/dt of gas from
+    nowhere. That was this module until Step 4.5, and it ejected 0.773% more
+    mass than the grain generated.
 
-    `v_dot = 0.0` is the 3D engine's caller, which re-measures Vc between macro
-    steps and holds it fixed within one, and is bit-identical to the form this
-    replaced. See sim0d._TransientChamber, and MASTER_PLAN Step 4.5 for the
-    open question of whether the 3D engine should stop passing zero.
+    `v_dot = 0.0` reduces this bit-for-bit to the form it replaced, and is what
+    `_blowdown_step` passes: with the grain consumed, Vc really is constant.
     """
     rho_c = max(y[0], 0.0)
     pc = rho_c * r_gas * t0
@@ -724,10 +723,28 @@ class SimulationState:
         # self.m_gen stays grain-only for bookkeeping and plots.
         m_gen_ode = m_gen + (self.igniter_rate
                              if self.t < self.igniter_burn_time else 0.0)
+        # The chamber conserves gas MASS, rho_c * Vc, and Vc grows as the front
+        # recedes. Integrating rho_c at a frozen Vc (which is what this did
+        # before Step 4.5, passing the END-of-step vc and no v_dot) leaves the
+        # gas already in the chamber at its old density while its container
+        # grows -- rho_c * dVc of gas out of nothing, every step. The sign is
+        # what makes it serious: the correct term is MINUS rho_c * dVc/dt, so
+        # the effective source was (rho_p + rho_c)*Ab*r where it should have
+        # been (rho_p - rho_c)*Ab*r. The nozzle ejected 0.773% more mass than
+        # the grain ever generated (measured, tests/golden/baseline_3d_bates).
+        #
+        # vc is the VOXEL count and self.vc is its value one step ago, so
+        # Vc(t) = self.vc + v_dot*t runs continuously from one step's end to the
+        # next one's start: no volume ever jumps at fixed density, and rho_c*Vc
+        # is conserved to the integrator's tolerance. Do not "improve" v_dot to
+        # the smoothed-Heaviside swept volume that feeds m_gen -- the two
+        # measures disagree by 14% of Vc at ignition (they are what
+        # mass_balance_ratio compares), and mixing them reopens the leak.
         state = integrate_ballistics_step(
-            self.rho_c, m_gen_ode, ab_new, self.At, vc, dt_macro, mode=self.mode,
+            self.rho_c, m_gen_ode, ab_new, self.At, self.vc, dt_macro, mode=self.mode,
             rho_p=self.rho_p, c_star=self.c_star, r_gas=self.r_gas, t0=self.t0,
-            a_si=self.a_si, n=self.n, cd=self.cd)
+            a_si=self.a_si, n=self.n, cd=self.cd,
+            v_dot=(vc - self.vc) / dt_macro)
         self.rho_c, self.pc = state.rho_c, state.pc
         m_out = mass_flow_out(self.pc, self.At, self.c_star, self.cd)
         self._update_thrust()

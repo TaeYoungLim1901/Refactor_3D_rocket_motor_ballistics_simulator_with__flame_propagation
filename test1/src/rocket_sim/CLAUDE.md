@@ -238,24 +238,52 @@ barely notices 2.7% of pressure. Pressure and impulse are not the same claim.
 - An end burner has `Vc(0) = 0` (it fills its casing): the transient engine
   reports an ERROR alert unless `rsim.vc_extra > 0`. `0d_qs` never notices.
 - `ballistics.chamber_pressure_ode_rhs` grew `v_dot` (gas-volume growth rate)
-  and integrates over `Vc(t) = vc + v_dot*t`. **`v_dot = 0.0` is bit-identical
-  to the form it replaced**, which is why the 3D goldens did not move. The 3D
-  engine still passes zero -- see below.
+  and integrates over `Vc(t) = vc + v_dot*t`. `v_dot = 0.0` is bit-identical to
+  the form it replaced, and is what blowdown passes. The 3D engine passes a real
+  `v_dot` since Step 4.5 -- see below.
 
-## The 3D chamber ODE creates gas from nothing (found in 4.4, NOT fixed)
-`SimulationState.step` re-measures `vc` between macro steps but carries `rho_c`
-across unchanged, so each step silently adds `rho_c * dVc` of gas. The effective
-source is `(rho_p + rho_c) * Ab * r` -- the correct term with the WRONG SIGN, so
-the 3D engine is twice as wrong as the quasi-steady approximation it was meant
-to improve on. Measured on the committed golden:
+## The 3D chamber ODE created gas from nothing (Step 4.5 — fixed, don't undo)
+`SimulationState.step` used to re-measure `vc` between macro steps while
+carrying `rho_c` across unchanged, so each step silently added `rho_c * dVc` of
+gas. The effective source was `(rho_p + rho_c) * Ab * r` -- the correct term
+with the WRONG SIGN, making the 3D engine twice as wrong as the quasi-steady
+approximation it exists to improve on. The nozzle ejected 0.773% more mass than
+the grain ever generated (`int m_out dt / int m_gen dt = 1.00773`).
 
-    int(m_out dt) / int(m_gen dt) = 1.00773   (baseline_3d_bates.csv)
+Now `step` passes `vc = self.vc` (the START of the step) and
+`v_dot = (vc_new - self.vc) / dt_macro`, so `Vc(t)` runs continuously into the
+next step and `rho_c * Vc` is conserved. Golden movement, reference BATES:
 
-The nozzle ejects 0.773% more mass than the grain ever generated. This is the
-residue behind `Isp_actual` 135.0 s reading above the model's own `c* Cf / g0`
-chain of 134 s. The fix is one argument (`v_dot = swept / dt_macro`); it is a
-physics change that regenerates all three 3D goldens and needs its own USER
-gate. MASTER_PLAN Step 4.5. Do not fold it into an unrelated commit.
+    case        peak Pc     burn time   impulse    int m_out / int m_gen
+    bates        -1.77%       +0.18%     -1.55%    1.00773 -> 0.99816
+    igniter      -1.92%        0.00%     -1.53%    1.01417 -> 1.00327
+    erosive      -2.09%        0.00%     -1.76%    1.01724 -> 1.00522
+
+(the two igniter cases stay above 1 because `m_gen` is grain-only and the 3 g
+charge is not in it: 3 g / 0.45 kg = +0.66%.) The residual -0.18% is trapezoidal
+quadrature on 60-odd samples, not a source; the scheme conserves `rho_c*Vc` by
+construction, which `test_the_gas_volume_is_continuous_across_macro_steps` pins.
+
+**`v_dot` is the VOXEL volume's increment, deliberately.** It must not be the
+smoothed-Heaviside swept volume that feeds `m_gen`: the two measures of the gas
+volume differ by 14% at ignition, decaying to 2% (they are the two independent
+sides of `mass_balance_ratio`). Mixing bases makes `Vc(t)` discontinuous across
+the step boundary and reopens the leak. The staircase in the voxel increment is
+harmless here -- it modulates a 1.4% correction, and the plateau's total
+variation moved 2.966 -> 3.018.
+
+**And two errors were cancelling, again.** The phantom +0.77% was masking the
+~1% by which the smoothed-Heaviside source reads *under* the voxel-counted
+consumption. Removing it exposes that gap, so `Isp` per kilogram CONSUMED fell
+135.96 -> 134.27 s while `Isp` per kilogram EJECTED -- which is the model's own
+`<c* Cf / g0>`, a nozzle property -- barely moved, 137.01 -> 136.84 s. That is
+the expected signature, not a regression: `mass_balance_ratio` (0.98964 ->
+0.99008) is what watches the surviving 1%, and it did not move. On the GUI's
+default Nakka KNSB it now reads 0.99998. Never rescale anything to close it.
+
+Note what `mass_balance_ratio` does NOT see: it compares the chamber's SOURCE
+to the grain's loss and says nothing about the OUTLET. The leak lived at the
+outlet for three phases. `tests/test_mass_conservation.py` now checks both ends.
 
 ## 0D regression (regression2d.py)
 - `regression_for(shape, params, inhibited_ends)` returns the closed form for

@@ -4,20 +4,15 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: **Phase 4 종료 USER 게이트** (`docs/parity_report.md` 승인)
+## ▶ 다음에 할 일: **Step 5.1** — 단, 그 전에 4.5의 GUI 확인 게이트
 
-Phase 0~3, 4.1~4.4 완료. 게이트에서 판단할 것 **두 가지**:
-
-1. `docs/parity_report.md` 전체 승인 (§1~§4 openMotor 패리티, §5 `0d_ode`).
-2. **Step 4.5 착수 여부** — 4.4가 3D 엔진에서 같은 구조의 결함을 드러냈다(§5.5).
-   `chamber_pressure_ode_rhs`가 $\rho_c\,dV_c/dt$ 항을 **반대 부호로** 갖고 있어
-   골든 BATES에서 노즐이 그레인보다 **0.773% 많은 질량**을 배출한다. 4.4는 이를
-   건드리지 않았다(공유 rhs가 `v_dot=0.0`에서 비트 동일). 고치면 물리 변경 →
-   3D 골든 3종 재생성 + 자체 USER 게이트.
+**Phase 4 완료** (4.1~4.5). `docs/parity_report.md` 사용자 승인됨.
+4.5는 3D 물리를 바꿨다(peak Pc −1.5~−2.1%, Delivered ISP −0.29%) → GUI 확인 필요.
 
 패리티 현황은 `docs/parity_report.md`. 요약: 해석 형상 6종은 반올림 오차, 맵 형상은 역적 ≤1.6% ·
 연소시간 ≤1스텝이며 후반에는 **의도적으로 발산**한다(openMotor가 케이스 접선 구간의 연소면을 지운다).
-`0d_ode`는 openMotor를 재현하지 **않는다** — 질량을 보존하므로 플래토가 1.6~2.7% 낮다(§5).
+`0d_ode`와 `3d`는 openMotor를 재현하지 **않는다** — 질량을 보존하므로 플래토가 1.5~2.7% 낮다(§5).
+**`0d_qs`만이 openMotor의 $\rho_p\gg\rho_c$ 근사를 유지한다**(패리티 계약이므로 건드리지 말 것).
 
 > **골든과 GUI는 서로 다른 추진제를 쓴다.** `tests/baseline_cases.py`는 `propellant=`를 넘기지 않아
 > `SimulationState`의 기본값인 **KNSB (legacy)**로 돌고, GUI 기본 콤보는 Step 1.4 이후 **Nakka - KNSB**다.
@@ -30,7 +25,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 `burnout_web_thres = 2.54e-5`, 종료는 피크 추력의 0.1%, 첫 샘플 `force = 0`,
 `mass` 채널의 한 스텝 지연, `FmmGrain.faceArea`의 savgol 평활.
 
-현재 상태: 테스트 **312개 통과**, 3D 골든 3종(3.3에서 재생성) + openMotor 골든 10종.
+현재 상태: 테스트 **315개 통과**, 3D 골든 3종(4.5에서 재생성) + openMotor 골든 10종.
 
 ## 상태 체크리스트
 
@@ -56,7 +51,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 4.2 | sim0d.py quasi-steady + CLI + BATES 패리티 | L | headless | ✅ | 78b73f5 |
 | 4.3 | 맵 형상 패리티 + massFlux 체인 | M | headless | ✅ | 3a2df5c |
 | 4.4 | 0D transient-ODE 변형 (보존형; QS 대비 −1.6/−2.7%) | M | USER(Phase말) | ✅ | |
-| 4.5 | **3D 챔버 ODE 보존형화** (물리 변경, 골든 재생성) | S | USER | ⬜ **← 게이트에서 결정** | |
+| 4.5 | **3D 챔버 ODE 보존형화** (물리 변경, 골든 재생성) | S | USER | ✅ **← GUI 확인 대기** | |
 | 5.1 | 문서 컨트롤러 + 메뉴바 (기존 GUI 위) | M | USER | ⬜ | |
 | 5.2 | 단일 창 전환 + run_0d 워커 경로 | L | USER | ⬜ | |
 | 5.3 | 채널 셀렉터 + 타임 슬라이더 + 그레인 이미지 | M | USER | ⬜ | |
@@ -555,14 +550,36 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
 
   CLI: `python -m rocket_sim.cli sim0d motor.rsim --engine 0d_ode`. `--parity`는 `0d_qs`를 강제한다
   (보존형은 openMotor를 재현할 수 없다). Gate: headless → **Phase 4 종료 USER 게이트**.
-- **4.5 (S, 제안 — 게이트에서 결정)** 3D 챔버 ODE 보존형화. 4.4가 드러낸 결함:
-  `ballistics.chamber_pressure_ode_rhs`는 매크로 스텝 사이에 $V_c$만 갱신하고 $\rho_c$는 유지하므로
-  스텝마다 $\rho_c\Delta V_c$의 가스를 **무에서 만든다** — 실효 생성항 $(\rho_p+\rho_c)A_b r$,
-  즉 올바른 항의 **부호가 반대**다(준정상은 *생략*할 뿐이므로 3D가 같은 척도에서 2배 나쁘다).
-  `tests/golden/baseline_3d_bates.csv` 실측: $\int\dot m_{out}/\int\dot m_{gen} = 1.00773$.
-  수정은 `SimulationState.step`이 `v_dot = swept/dt_macro`를 넘기는 것뿐(rhs는 4.4에서 이미 준비됨).
-  예상 편차(legacy KNSB): 플래토 $P_c$ −1.3~−1.6%, 연소시간 +0.5~+0.8%, 총역적 ~−0.8%,
-  원장 → 1.000. **골든 3종 재생성 + USER 게이트 필수.** Gate: USER.
+- **4.5 (S, 완료 — 물리 변경, 골든 3종 재생성)** 3D 챔버 ODE 보존형화. 4.4가 드러낸 결함:
+  `SimulationState.step`이 매크로 스텝 사이에 $V_c$만 갱신하고 $\rho_c$는 유지하므로
+  스텝마다 $\rho_c\Delta V_c$의 가스를 **무에서 만들었다** — 실효 생성항 $(\rho_p+\rho_c)A_b r$,
+  즉 올바른 항의 **부호가 반대**(준정상은 *생략*할 뿐이므로 3D가 같은 척도에서 2배 나빴다).
+  실측: $\int\dot m_{out}/\int\dot m_{gen} = 1.00773$ — 노즐이 그레인보다 0.773% 많이 배출.
+
+  수정: `step`이 스텝 **시작** 시점의 `self.vc`와 `v_dot = (vc_new − self.vc)/dt_macro`를 넘긴다
+  → $V_c(t)$가 스텝 경계를 넘어 연속이고 $\rho_c V_c$가 보존된다(rhs는 4.4에서 준비됨).
+
+  | case | peak $P_c$ | $t_b$ | 총역적 | 원장 |
+  |---|---|---|---|---|
+  | bates | **−1.77%** | +0.18% | **−1.55%** | 1.00773 → 0.99816 |
+  | igniter | **−1.92%** | 0.00% | **−1.53%** | 1.01417 → 1.00327 |
+  | erosive | **−2.09%** | 0.00% | **−1.76%** | 1.01724 → 1.00522 |
+
+  GUI 기본값(Nakka): peak $P_c$ −1.48%, $t_b$ +1.67%, Delivered ISP 136.455 → 136.055 s (−0.29%),
+  `mass_balance_ratio` 0.99689 → **0.99998**.
+
+  **`v_dot`은 복셀 증분이어야 한다.** `m_gen`용 평활 Heaviside 소기 체적을 쓰면 안 된다 —
+  두 체적 측정치가 점화 시 **14%** 어긋나므로(그 둘이 `mass_balance_ratio`의 양변)
+  기저를 섞으면 $V_c(t)$가 불연속이 되어 누수가 되살아난다. 계단현상은 1.4% 보정항만
+  변조하므로 무해(플래토 TV 2.966 → 3.018).
+
+  **⚠ 또 하나의 상쇄 노출**: 유령질량 +0.77%가 `mass_generated`(평활)가 `mass_consumed`(복셀)보다
+  ~1% 낮게 읽히는 기존 불일치를 가리고 있었다. 제거하니 Isp/kg **소모**가 135.96 → 134.27 s로
+  내려갔고, Isp/kg **배출**(= ⟨$c^*C_f/g_0$⟩, 노즐 성질)은 137.01 → 136.84 s로 거의 불변.
+  이것이 정상 서명이다. `mass_balance_ratio`가 그 1%를 감시하며 움직이지 않았다. **스케일 보정 금지.**
+
+  테스트: `test_mass_conservation.py`에 출구측 원장 3종 추가($V_c$ 연속성 / blowdown v_dot=0 /
+  $\int\dot m_{out}\approx\int\dot m_{gen}$). 315개. Gate: **USER (GUI 확인)**.
 
 ### Phase 5 — GUI 개편 (openMotor식 단일 창)
 - **5.1 (M)** 기존 GUI 위에 문서 컨트롤러+메뉴바 먼저: `gui/document.py`, File(New/Open/Save/SaveAs/Import·Export .ric),
