@@ -13,7 +13,8 @@
 | 0.3 | 3D 골든 베이스라인 자동화 | M | headless | ✅ | (this) — 68행 완주 ×2, 각 ~5 s, 절단 불필요 |
 | 0.4 | 복셀 캡 → 경고+동의 정책 (D11) | S | USER | ✅ 코드완료, GUI 확인 대기 | (this) — 96 B/cell 실측 |
 | 1.1 | propellant.py + 내장 라이브러리 | M | headless | ✅ | (this) — Nakka 3종+legacy; MIT/RCS는 3.1로 이월 |
-| 1.2 | 3D 스택 propellant 스레딩 (비트 동일) | M | headless | ⬜ | |
+| 1.2 | 3D 스택 propellant 스레딩 (비트 동일) | M | headless | ✅ | (this) |
+| **1.5** | **질량보존 결함 조사·수정 (Ab 편향 + 전선 지연)** | **L** | **USER** | 🔴 신규·최우선 | 1.2에서 발견 |
 | 1.3 | erosive_enabled 기본 OFF (물리 변경) | S | USER | ⬜ | |
 | 1.4 | GUI 최소 노출 (추진제 콤보 + erosive 체크) | S | USER | ⬜ | |
 | 2.1 | motor.py + alerts.py + fileio/rsim.py | M | headless | ⬜ | |
@@ -231,8 +232,24 @@ Nakka - KNSB 5탭 (SI; k=1.1361, t=1520, m=39.9 공통):
 - **1.1 (M)** ✅ `propellant.py` + 내장 4종 + `tests/test_propellant.py` 14개
   (legacy 탭이 `burn_rate_m_per_s`와 1e-12 일치, c*_ideal=891.440, 탭 경계 하위탭 승, 범위 밖 최근접 fallback,
   n<0 탭 sanity, openMotor 역수형 c* 대수 동등성). Gate: headless.
-- **1.2 (M)** 3D 스택에 `propellant=` 스레딩 (`SimulationState`/`run_simulation`; 레거시 kwargs 우선 유지,
-  매크로 스텝마다 현재 pc로 탭 갱신). **수용 기준: 0.3 골든과 비트 동일.** Gate: headless.
+- **1.2 (M)** ✅ 3D 스택에 `propellant=` 스레딩 (`SimulationState`/`run_simulation`; 레거시 kwargs 우선 유지,
+  매크로 스텝마다 현재 pc로 탭 갱신). 부수: `burn_rate.saint_robert_si`가 SI 법칙 단일 정의,
+  `quasi1d`/`pressure_quasi_steady`/`integrate_ballistics_step`가 SI `a_si` 사용. 골든 비트 동일. Gate: headless.
+
+- **1.5 (L, 신규 — 1.2 조사 중 발견, 최우선)** **질량보존 결함**.
+  $\int \dot m_{gen}\,dt$가 그리드에서 실제 사라진 고체 질량보다 **+21%**(1.0 mm 기본; 1.4 mm에서 +14%,
+  0.5 mm에서 **+33%** — 해상도를 높이면 악화되므로 수렴 오차가 아님). 결과: Pc·추력·총역적 과대예측,
+  실제 소모 추진제 기준 Isp가 172 s로 읽히나 모델 자신의 c*/Cf 체인은 139 s를 함의.
+  측정된 두 원인:
+  (a) `compute_burning_surface_profile`의 Ab가 t=0에 해석해 대비 **+3.8%**(1.0 mm), 연소 후반 **+15%**로 증가.
+      t=0 편향은 해상도 무관(1.0/0.7/0.5 mm → 3.8/2.7/3.8%) — `build_grain_sdf`가 복셀 마스크 EDT로 φ를 만들어
+      등위면이 처음부터 울퉁불퉁하고, 부호만 쓰는 EDT 재초기화가 연소 중 이를 더 거칠게 만듦.
+  (b) 전선이 명령 속도보다 **약 8% 느리게** 후퇴 (코어 반경 9.08 mm/s vs 법칙 9.86 mm/s + erosive).
+  **금지**: m_gen을 임의 스케일링해 덮는 것. 조사 방향: (i) 해석적 SDF 초기화(BATES/conical은 가능),
+  (ii) 서브셀 정확 재초기화 또는 재초기화 빈도 완화, (iii) Ab를 마칭큐브 대신 φ의 체적 미분
+  $A_b = -dV_{solid}/dw$로 측정, (iv) 최소 안전장치로 스텝별 질량보존 잔차를 진단 채널로 기록.
+  검증: 기준 BATES에서 $\int\dot m_{gen}dt$ / ρ·ΔV_solid < 1.02, Isp가 c*/Cf 체인과 2% 이내 정합.
+  물리 변경이므로 코딩 전 예상 편차 선언 + **USER 게이트**.
 - **1.3 (S, 물리 변경)** `erosive_enabled=False` 기본 (OFF 시 균일 r(Pc), g=0, p=pc). ON은 골든 비트 동일.
   **예상 편차: 기준 BATES 플래토 Pc·추력 감소 1–5% (실측하여 커밋 메시지+상태표 기록)**, OFF 골든 재생성
   (ON 골든도 보존). **Gate: USER** (수치 승인).

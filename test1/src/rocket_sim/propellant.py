@@ -25,9 +25,7 @@ phase properties arrive with Phase 6.2's propellantExtra block.
 import math
 from dataclasses import dataclass, field
 
-import numpy as np
-
-from rocket_sim.burn_rate import burn_rate_coefficient_si
+from rocket_sim.burn_rate import burn_rate_coefficient_si, saint_robert_si
 from rocket_sim.constants import (
     GAMMA, KNSB_A_MM_S_MPA, KNSB_N, KNSB_RHO_P, R_GAS, T0_CHAMBER)
 
@@ -84,7 +82,7 @@ class PropellantTab:
     def burn_rate(self, pressure):
         """r = a * Pc^n, m/s. Elementwise for an ndarray pressure (the
         quasi-1D z-profile passes one); negative pressure clamps to zero."""
-        return self.a * np.maximum(pressure, 0.0) ** self.n
+        return saint_robert_si(pressure, self.a, self.n)
 
     def contains(self, pressure):
         """openMotor's strict comparison: the tab boundaries themselves belong

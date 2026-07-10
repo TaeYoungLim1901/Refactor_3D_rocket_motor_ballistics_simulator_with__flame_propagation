@@ -5,6 +5,23 @@
 - `geometry.py` marching-cubes A_b pipeline (`compute_burning_surface_*`).
 - `quasi1d.py`, `ignition.py` internals (parameter pass-through is fine).
 
+## OPEN DEFECT: the chamber ODE is fed ~20% more mass than the grain loses
+`integral(m_gen dt)` exceeds `rho_p * (V_solid(0) - V_solid(end))` by 21% at
+the 1 mm default (1.14 at 1.4 mm, 1.33 at 0.5 mm — it gets WORSE with
+resolution, so this is not a convergence error). Consequences: Pc, thrust and
+total impulse are over-predicted; delivered Isp per kilogram of propellant
+actually consumed reads 172 s where the model's own c*/Cf chain implies
+139 s. Two measured contributions, both from the voxelized level set:
+- `compute_burning_surface_profile` overestimates Ab by ~4% at t=0 (against
+  the exact analytic BATES surface) and drifts to ~15% late in the burn. The
+  t=0 bias does not shrink with voxel size (3.8 / 2.7 / 3.8% at 1.0 / 0.7 /
+  0.5 mm): `build_grain_sdf` derives phi from an EDT of a voxel mask, so the
+  isosurface is bumpy from the start; sign-only EDT reinit roughens it further
+  as the burn proceeds.
+- The front regresses ~8% slower than the commanded r (core radius advances
+  9.08 mm/s where the burn-rate law asks for 9.86 mm/s + erosive).
+Do not paper over this by rescaling m_gen. See docs/MASTER_PLAN.md Step 1.5.
+
 ## Conventions & invariants (violating these caused real bugs)
 - **φ > 0 = solid propellant** (positive-inside). Not the usual negative-inside.
 - Outside the grain OD the mask is *solid* (case-bonded), so grid corners are
@@ -32,6 +49,17 @@
   (lower tab wins ties) — openMotor's behavior, reproduced on purpose.
   `KNSB (legacy)` reproduces the old scalar constants exactly (R=200 round-
   trips through m = 8314/200); keep it that way or the goldens move.
+- `burn_rate.saint_robert_si(p, a_si, n)` is the ONE definition of the law;
+  `PropellantTab.burn_rate` and `quasi1d` both call it. `burn_rate_m_per_s`
+  is only the spec-unit (mm/s per MPa^n) wrapper for the legacy preset.
+  Anything downstream of `SimulationState` speaks SI `a_si`, never mm/MPa —
+  that includes `pressure_quasi_steady` and `integrate_ballistics_step`.
+- `SimulationState._select_tab(pc)` runs at the top of every macro step using
+  the START-of-step pressure (openMotor uses the previous step's too). It
+  refreshes a_si/n, and gamma/R/T0/c* only when the tab's (k, t, m) actually
+  change — then it re-anchors rho_c to hold Pc continuous. Explicit
+  rho_p/gamma/r_gas/t0 kwargs PIN that quantity against the tab (`is None`
+  checks, not `or` — a 0.0 override must not be swallowed).
 - Star grain (`grain_shapes.py`): tips exactly on R_p, valleys on R_c;
   feasibility is STRICTER than D >= 2*r_f — the tangency ordering u_t <= u_v
   and the tangent-side checks in `_star_flank_geometry` are load-bearing

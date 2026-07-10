@@ -24,12 +24,18 @@ import numpy as np
 from scipy.integrate import solve_ivp
 from scipy.ndimage import label
 
-from rocket_sim import burn_rate, geometry, grain_shapes, ignition, levelset, nozzle, quasi1d
+from rocket_sim import geometry, grain_shapes, ignition, levelset, nozzle, quasi1d
+from rocket_sim.burn_rate import burn_rate_coefficient_si
 from rocket_sim.constants import (
     GAMMA, IGNITION_PC, KNSB_A_MM_S_MPA, KNSB_CSTAR, KNSB_CSTAR_EFF, KNSB_N,
     KNSB_RHO_P, P_AMBIENT, R_GAS, T0_CHAMBER, V_FLAME_SPREAD,
 )
-from rocket_sim.propellant import c_star_ideal  # noqa: F401  (re-exported)
+from rocket_sim.propellant import (  # c_star_ideal re-exported for callers
+    LEGACY_KNSB_NAME, c_star_ideal, get_propellant)
+
+# The legacy KNSB coefficient in SI, so the module-level defaults below keep
+# their historical values now that they are expressed in m/(s*Pa^n).
+_LEGACY_A_SI = burn_rate_coefficient_si(KNSB_A_MM_S_MPA, KNSB_N)
 
 # Reinitialize phi (EDT-based signed-distance cleanup) once the front has
 # accumulated an estimated travel distance of about one grid cell, tracked
@@ -87,18 +93,17 @@ def mass_flow_gen(rho_p, ab, r):
     return rho_p * ab * r
 
 
-def pressure_quasi_steady(ab, At, rho_p=KNSB_RHO_P, a=KNSB_A_MM_S_MPA,
+def pressure_quasi_steady(ab, At, rho_p=KNSB_RHO_P, a_si=_LEGACY_A_SI,
                            n=KNSB_N, c_star=KNSB_CSTAR, cd=1.0):
     """Closed-form quasi-steady Pc solving rho_p*Ab*r(Pc) = Cd*Pc*At/c_star,
-    using the burn-rate law's power-law form. Validation-only (see module
-    docstring); the dynamic mode is the simulator's primary output. Whole-
-    chamber and non-erosive by design -- a deliberately simpler reference
-    point, not meant to reproduce the erosive-augmented dynamic mode exactly
-    (see docs/assumptions.md)."""
+    using the burn-rate law's power-law form (a_si in m/(s*Pa^n)). This is
+    also openMotor's whole-chamber closure, so it is the seed of the coming
+    0D engine. Validation-only here (see module docstring); the dynamic mode
+    is the simulator's primary output. Whole-chamber and non-erosive by
+    design (see docs/assumptions.md)."""
     if ab <= 0.0 or At <= 0.0:
         return 0.0
-    a_prime = burn_rate.burn_rate_coefficient_si(a, n)
-    kn_term = rho_p * ab * a_prime * c_star / (cd * At)
+    kn_term = rho_p * ab * a_si * c_star / (cd * At)
     return kn_term ** (1.0 / (1.0 - n))
 
 
@@ -112,7 +117,7 @@ def chamber_pressure_ode_rhs(t, y, m_gen_total, At, vc, c_star, r_gas, t0, cd=1.
 def integrate_ballistics_step(rho_c0, m_gen_total, ab, At, vc, dt, mode="dynamic",
                                rho_p=KNSB_RHO_P, c_star=KNSB_CSTAR,
                                r_gas=R_GAS, t0=T0_CHAMBER,
-                               a=KNSB_A_MM_S_MPA, n=KNSB_N, cd=1.0):
+                               a_si=_LEGACY_A_SI, n=KNSB_N, cd=1.0):
     """Advance the chamber state by dt, holding ab/vc/m_gen_total fixed at
     their already-updated (post level-set-step) values for this substep.
 
@@ -124,7 +129,7 @@ def integrate_ballistics_step(rho_c0, m_gen_total, ab, At, vc, dt, mode="dynamic
     chamber algebraic formula.
     """
     if mode == "quasi_steady":
-        pc = pressure_quasi_steady(ab, At, rho_p=rho_p, a=a, n=n, c_star=c_star, cd=cd)
+        pc = pressure_quasi_steady(ab, At, rho_p=rho_p, a_si=a_si, n=n, c_star=c_star, cd=cd)
         rho_c = pc / (r_gas * t0)
         return ChamberState(rho_c=rho_c, pc=pc)
 
@@ -231,13 +236,19 @@ class SimulationState:
     """
 
     def __init__(self, shape, params, grid, ignition_height_pct, At, epsilon,
-                 mode="dynamic", p_amb=P_AMBIENT, gamma=GAMMA, rho_p=KNSB_RHO_P,
-                 cstar_eff=None, r_gas=R_GAS, t0=T0_CHAMBER,
+                 mode="dynamic", p_amb=P_AMBIENT, gamma=None, rho_p=None,
+                 cstar_eff=None, r_gas=None, t0=None, propellant=None,
                  ignition_pc=IGNITION_PC, v_flame=V_FLAME_SPREAD,
                  ignition_mode="partial", vc_extra=0.0, cd=1.0,
                  nozzle_eff=1.0, div_angle_deg=0.0, throat_length=0.0,
                  igniter_mass=0.0, igniter_burn_time=0.3):
-        """ignition_mode: "partial" (default) -- the flame-spread model
+        """propellant: a propellant.Propellant. Defaults to KNSB (legacy),
+        whose single tab reproduces this project's original constants exactly.
+        Its pressure-selected tab supplies rho_p, a, n, gamma, R and T0 each
+        macro step; passing any of rho_p/gamma/r_gas/t0 explicitly pins that
+        one quantity and overrides the tab.
+
+        ignition_mode: "partial" (default) -- the flame-spread model
         seeded at ignition_height_pct, per ignition.compute_ignition_time_
         field. "full_core" -- every surface ignites simultaneously at t=0
         (ignition_height_pct is ignored), matching the original project's
@@ -258,14 +269,16 @@ class SimulationState:
         self.epsilon = epsilon
         self.mode = mode
         self.p_amb = p_amb
-        self.gamma = gamma
-        self.rho_p = rho_p
+        self.propellant = (propellant if propellant is not None
+                           else get_propellant(LEGACY_KNSB_NAME))
+        # Explicit scalars pin a quantity against the tab (None = follow it).
+        self._overrides = {"gamma": gamma, "r_gas": r_gas, "t0": t0}
+        self.rho_p = rho_p if rho_p is not None else self.propellant.density
         # Delivered c* = eta_c* x c*_ideal(gamma, R, T0) (openMotor model,
         # plan §B.1/B.4). The default eta = KNSB_CSTAR_EFF = 0.976 reproduces
         # the historical KNSB_CSTAR = 870 m/s to within 0.02% (0.976 x
-        # 891.24 = 869.85).
-        eff = KNSB_CSTAR_EFF if cstar_eff is None else cstar_eff
-        self.c_star = eff * c_star_ideal(gamma, r_gas, t0)
+        # 891.440 = 869.65). openMotor itself has no c* efficiency: set 1.0.
+        self.cstar_eff = KNSB_CSTAR_EFF if cstar_eff is None else cstar_eff
         self.cd = cd
         self.nozzle_eff = nozzle_eff
         self.div_angle_deg = div_angle_deg
@@ -274,8 +287,9 @@ class SimulationState:
         self.igniter_rate = (igniter_mass / igniter_burn_time
                              if igniter_mass > 0.0 and igniter_burn_time > 0.0
                              else 0.0)
-        self.r_gas = r_gas
-        self.t0 = t0
+        # gamma / r_gas / t0 / c_star / a_si / n / tab all come from here.
+        self.tab = None
+        self._select_tab(ignition_pc)
 
         x2d, y2d = grid.meshgrid_2d()
         self.phi = grain_shapes.build_grain_sdf(shape, params, x2d, y2d, grid.z)
@@ -293,7 +307,7 @@ class SimulationState:
         else:
             raise ValueError(f"unknown ignition_mode: {ignition_mode!r}")
 
-        self.rho_c = ignition_pc / (r_gas * t0) if mode == "dynamic" else 0.0
+        self.rho_c = ignition_pc / (self.r_gas * self.t0) if mode == "dynamic" else 0.0
         self.pc = ignition_pc
         self.t = 0.0
 
@@ -316,7 +330,7 @@ class SimulationState:
         # sliver that would bias that analytic-envelope difference low by
         # ~1-2%. The voxel count is self-consistent with the voxelized port.
         inside_od = (x2d**2 + y2d**2) <= params.outer_radius**2
-        self.m_prop = rho_p * grid.voxel_volume * float(
+        self.m_prop = self.rho_p * grid.voxel_volume * float(
             np.count_nonzero((self.phi > 0.0) & inside_od[:, :, None]))
         # Initial aft-end port area (stats panel: port/throat ratio). The
         # slice index backs off one cell from z = length so it can never
@@ -356,6 +370,34 @@ class SimulationState:
         self.sliver_mass_last = 0.0   # solid mass removed this step, kg
         self.n_slivers_last = 0       # count of slivers removed this step
         self.sliver_mass_total = 0.0  # cumulative solid mass removed, kg
+
+    def _select_tab(self, pressure):
+        """Adopt the propellant tab covering `pressure` (openMotor selects it
+        from the PREVIOUS step's pressure, and so does step()).
+
+        Nakka's tabs vary only (a, n) -- gamma, T0 and molar mass are constant
+        across a propellant -- so in practice only the burn-rate law changes
+        and c* stays put. A user propellant whose tabs disagree on (k, t, m)
+        is still handled: c* is recomputed, and rho_c is re-anchored to hold
+        Pc continuous (the alternative, holding density, would step Pc).
+        """
+        tab = self.propellant.get_tab(pressure)
+        if tab is self.tab:
+            return
+        self.tab = tab
+        self.a_si, self.n = tab.a, tab.n
+        pinned = self._overrides
+        gamma = tab.k if pinned["gamma"] is None else pinned["gamma"]
+        r_gas = tab.r_gas if pinned["r_gas"] is None else pinned["r_gas"]
+        t0 = tab.t if pinned["t0"] is None else pinned["t0"]
+        thermo_changed = (gamma, r_gas, t0) != (
+            getattr(self, "gamma", None), getattr(self, "r_gas", None),
+            getattr(self, "t0", None))
+        self.gamma, self.r_gas, self.t0 = gamma, r_gas, t0
+        if thermo_changed:
+            self.c_star = self.cstar_eff * c_star_ideal(gamma, r_gas, t0)
+            if getattr(self, "rho_c", 0.0) > 0.0:
+                self.rho_c = self.pc / (r_gas * t0)
 
     def _combined_mask(self, t_sim):
         active_mask = ignition.compute_active_mask(self.t_ignite, t_sim)
@@ -523,6 +565,10 @@ class SimulationState:
         if self._burned_out:
             return self._blowdown_step(dt_macro)
 
+        # Tab selection from the pressure at the START of the step, matching
+        # openMotor's explicit use of the previous step's pressure.
+        self._select_tab(self.pc)
+
         # combined_mask is still needed for F_field below; only the
         # (expensive) marching-cubes profile is cached from the prior step.
         combined_mask = self._combined_mask(self.t)
@@ -553,7 +599,8 @@ class SimulationState:
 
         area_profile = geometry.compute_port_area_profile(self.phi, self.grid.dx, self.grid.dy)
         r_profile, g_profile, p_profile = quasi1d.compute_local_burn_rate_profile(
-            pb_profile, area_profile, self.pc, self.grid.dz, rho_p=self.rho_p)
+            pb_profile, area_profile, self.pc, self.grid.dz, rho_p=self.rho_p,
+            a_si=self.a_si, n=self.n, r_gas=self.r_gas, t0=self.t0)
 
         F_field = np.where(~combined_mask, r_profile[None, None, :], 0.0)
         self.F_field = F_field  # introspectable: the actual per-cell rate applied this step
@@ -606,7 +653,7 @@ class SimulationState:
         state = integrate_ballistics_step(
             self.rho_c, m_gen_ode, ab_new, self.At, vc, dt_macro, mode=self.mode,
             rho_p=self.rho_p, c_star=self.c_star, r_gas=self.r_gas, t0=self.t0,
-            cd=self.cd)
+            a_si=self.a_si, n=self.n, cd=self.cd)
         self.rho_c, self.pc = state.rho_c, state.pc
         m_out = mass_flow_out(self.pc, self.At, self.c_star, self.cd)
         self._update_thrust()
@@ -622,9 +669,10 @@ class SimulationState:
 
 
 def run_simulation(shape, params, grid, ignition_height_pct, dt_macro, max_time,
-                    At, epsilon, mode="dynamic", p_amb=P_AMBIENT, gamma=GAMMA,
-                    rho_p=KNSB_RHO_P, cstar_eff=None, r_gas=R_GAS,
-                    t0=T0_CHAMBER, ignition_pc=IGNITION_PC, v_flame=V_FLAME_SPREAD,
+                    At, epsilon, mode="dynamic", p_amb=P_AMBIENT, gamma=None,
+                    rho_p=None, cstar_eff=None, r_gas=None,
+                    t0=None, propellant=None,
+                    ignition_pc=IGNITION_PC, v_flame=V_FLAME_SPREAD,
                     ignition_mode="partial", ab_zero_tol=1e-9, vc_extra=0.0,
                     cd=1.0, nozzle_eff=1.0, div_angle_deg=0.0, throat_length=0.0,
                     igniter_mass=0.0, igniter_burn_time=0.3):
@@ -633,7 +681,8 @@ def run_simulation(shape, params, grid, ignition_height_pct, dt_macro, max_time,
     per-step coupling logic (shared with the GUI's SimWorker)."""
     sim = SimulationState(shape, params, grid, ignition_height_pct, At, epsilon,
                            mode=mode, p_amb=p_amb, gamma=gamma, rho_p=rho_p,
-                           cstar_eff=cstar_eff, r_gas=r_gas, t0=t0, ignition_pc=ignition_pc,
+                           cstar_eff=cstar_eff, r_gas=r_gas, t0=t0,
+                           propellant=propellant, ignition_pc=ignition_pc,
                            v_flame=v_flame, ignition_mode=ignition_mode,
                            vc_extra=vc_extra, cd=cd, nozzle_eff=nozzle_eff,
                            div_angle_deg=div_angle_deg, throat_length=throat_length,

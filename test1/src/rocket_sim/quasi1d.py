@@ -23,10 +23,8 @@ mass_flow_out formula in ballistics.py).
 
 import numpy as np
 
-from rocket_sim import burn_rate
-from rocket_sim.constants import (
-    KNSB_A_MM_S_MPA, KNSB_N, KNSB_RHO_P, LR_ALPHA, LR_BETA, R_GAS, T0_CHAMBER,
-)
+from rocket_sim.burn_rate import saint_robert_si
+from rocket_sim.constants import LR_ALPHA, LR_BETA
 
 _TINY = 1.0e-12
 
@@ -68,9 +66,8 @@ def _lenoir_robillard_erosive_term(g_profile, r0_profile, area_profile,
 
 
 def compute_local_burn_rate_profile(pb_profile, area_profile, p_lumped, dz,
-                                     rho_p=KNSB_RHO_P, a=KNSB_A_MM_S_MPA,
-                                     n=KNSB_N, alpha=LR_ALPHA, beta=LR_BETA,
-                                     r_gas=R_GAS, t0=T0_CHAMBER):
+                                     rho_p, a_si, n, r_gas, t0,
+                                     alpha=LR_ALPHA, beta=LR_BETA):
     """Given the current per-z-slice burning perimeter density pb_profile
     (m, already zeroed at not-yet-ignited/inhibited slices by the caller)
     and port area area_profile (m^2), plus the current lumped chamber
@@ -89,13 +86,17 @@ def compute_local_burn_rate_profile(pb_profile, area_profile, p_lumped, dz,
     p_local, then the base rate is recomputed from that resolved p_local
     for the returned r_local/g_local -- this lets the base rate track the
     real axial pressure gradient without an implicit fixed-point loop.
+
+    a_si, n, r_gas, t0 come from the caller's currently-selected propellant
+    tab (SI: a_si in m/(s*Pa^n)), so a tabbed propellant's coefficients follow
+    the chamber pressure from step to step.
     """
-    r0_uniform = burn_rate.burn_rate_m_per_s(p_lumped, a, n)
+    r0_uniform = saint_robert_si(p_lumped, a_si, n)
     g_provisional = _cumulative_mass_flux(
         pb_profile, area_profile, np.full_like(pb_profile, r0_uniform), rho_p, dz)
     p_local = _pressure_profile_from_flux(g_provisional, p_lumped, r_gas, t0)
 
-    r0_profile = burn_rate.burn_rate_m_per_s(p_local, a, n)
+    r0_profile = saint_robert_si(p_local, a_si, n)
     g_local = _cumulative_mass_flux(pb_profile, area_profile, r0_profile, rho_p, dz)
 
     erosive_term = _lenoir_robillard_erosive_term(
