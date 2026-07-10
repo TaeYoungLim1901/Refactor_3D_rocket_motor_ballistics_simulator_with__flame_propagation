@@ -22,10 +22,15 @@ bare CFL-implied minimum).
 import math
 
 import numpy as np
+import skfmm
 from numba import njit, prange
-from scipy.ndimage import distance_transform_edt
 
 DEFAULT_BAND_GAMMA_CELLS = 6
+
+# reinitialize() resolves distances a little past the band the solver updates,
+# so every band cell's upwind stencil reads true distances rather than the
+# constant far-field fill.
+REINIT_MARGIN_CELLS = 2
 
 
 @njit(parallel=True, nogil=True, cache=True)
@@ -162,23 +167,20 @@ def advance_levelset(phi, dx, dy, dz, F, inhibited_mask, dt_total, cfl=0.4,
     F may be a scalar (broadcast to a uniform field) or a full (nx,ny,nz)
     array (the real per-cell erosive/ignition-gated rate from ballistics.py).
 
-    Reinit cadence is intentionally substep-counted *within this call only*,
-    not forced unconditionally at the end of every call: reinitialize()
-    recomputes phi purely from the current sign mask via EDT, with no
-    memory of sub-cell progress -- when the per-macro-step front movement is
-    smaller than one grid cell (the common case: e.g. r=0.01 m/s * dt=0.05s
-    = 0.5mm, less than a ~0.7-1.8mm cell at these grid resolutions), no
-    cell's sign has flipped yet, so forcing a reinit on every single call
-    would throw that fractional progress away right back to the pre-update
-    state every time -- a confirmed freeze mechanism (empirically verified:
-    an earlier attempt at "always reinit if any substep ran" froze the
-    front bit-for-bit from the very first macro step where movement was
-    sub-cell). The complementary problem -- reinit never firing *across*
-    many macro-step calls, since each call's own substep counter resets to
-    0 -- is real too, and is handled at a coarser, macro-step granularity by
-    the caller (see ballistics.py's SimulationState, which tracks steps
-    since the last reinit itself and calls reinitialize() directly every
-    few macro steps). See docs/assumptions.md.
+    Reinit cadence is substep-counted *within this call only*. Historically
+    that was load-bearing: the old sign-mask reinitialize() discarded sub-cell
+    progress, so calling it on every macro step (front movement is typically
+    sub-cell: r=0.01 m/s * dt=0.05 s = 0.5 mm against a 0.7-1.8 mm cell) froze
+    the front bit-for-bit. reinitialize() is now sub-cell accurate and safe to
+    call at any cadence -- reinitializing every macro step and every cell of
+    travel give the same answer to 0.1% -- so this counter is merely a cost
+    control. Note a macro step usually runs only 2-3 substeps, so the default
+    of 10 means this in-call reinit rarely fires at all; the reinit that
+    actually happens is the caller's, at macro-step granularity (see
+    ballistics.py's SimulationState._reinit_progress_accum).
+
+    The narrow band still requires gamma to be sized so the front cannot cross
+    it between band rebuilds. See docs/assumptions.md.
     """
     if dt_total <= 0.0:
         return phi
@@ -203,14 +205,33 @@ def advance_levelset(phi, dx, dy, dz, F, inhibited_mask, dt_total, cfl=0.4,
     return phi
 
 
-def reinitialize(phi, dx, dy, dz):
-    """Re-establish phi as a proper signed-distance field via Euclidean distance
-    transform on the current sign mask (see docs/assumptions.md for the
-    trade-off vs a Sussman pseudo-time PDE reinit)."""
-    solid = phi > 0.0
-    dist_in = distance_transform_edt(solid, sampling=(dx, dy, dz))
-    dist_out = distance_transform_edt(~solid, sampling=(dx, dy, dz))
-    return np.where(solid, dist_in, -dist_out)
+def reinitialize(phi, dx, dy, dz, band_gamma_cells=DEFAULT_BAND_GAMMA_CELLS):
+    """Re-establish phi as a signed-distance field WITHOUT moving the zero
+    level set. Fast marching (scikit-fmm) seeded from the sub-cell interface
+    position that linear interpolation of phi implies.
+
+    The previous implementation took a Euclidean distance transform of the
+    SIGN MASK, which knows nothing about where inside a cell the interface
+    lies. A solid cell one cell away from gas is assigned +dx however thin its
+    remaining propellant, so every call snapped the interface out to the cell
+    boundary and regrew the grain. Measured on a full constant-rate burn of a
+    cylindrical core, that inflated the generated mass by +37% over the
+    volume actually consumed; this version leaves +2.5% (and converges with
+    resolution, which the old one did not -- it got worse). It is also why
+    reinitializing on every macro step used to freeze the front outright.
+
+    Distances are resolved only out to (band_gamma_cells + REINIT_MARGIN_CELLS)
+    cells -- all the solver's narrow band or marching cubes ever reads -- and
+    the far field is filled with that width, carrying the correct sign. Two
+    opposite-sign cells can never both be far-field (they would straddle the
+    interface), so the fill introduces no spurious phi=0 crossing.
+    """
+    if phi.min() >= 0.0 or phi.max() <= 0.0:
+        return phi  # no interface to rebuild (fully solid or fully burned out)
+    width = (band_gamma_cells + REINIT_MARGIN_CELLS) * min(dx, dy, dz)
+    near = skfmm.distance(phi, dx=[dx, dy, dz], narrow=width)
+    far = np.ma.getmaskarray(near)
+    return np.where(far, np.where(phi > 0.0, width, -width), np.ma.getdata(near))
 
 
 def numba_warmup():

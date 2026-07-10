@@ -341,6 +341,13 @@ class SimulationState:
         self.thrust = 0.0
         self.m_gen = 0.0
         self.m_out = 0.0
+        # Mass-conservation diagnostic: the chamber ODE's cumulative grain
+        # source vs the propellant the grid has actually lost. They must agree
+        # -- a motor cannot burn mass its grain does not contain. See
+        # mass_balance_ratio; both terms are free (the burnout check already
+        # measures the unburned volume every step).
+        self.mass_generated = 0.0
+        self.mass_consumed = 0.0
         self.active = self.ab > 0.0
         self._burned_out = False
         # Whether combustion has actually begun (Ab has exceeded the zero
@@ -370,6 +377,17 @@ class SimulationState:
         self.sliver_mass_last = 0.0   # solid mass removed this step, kg
         self.n_slivers_last = 0       # count of slivers removed this step
         self.sliver_mass_total = 0.0  # cumulative solid mass removed, kg
+
+    @property
+    def mass_balance_ratio(self):
+        """mass_generated / mass_consumed. 1.0 is exact conservation; above 1
+        the chamber is being fed propellant the grain never had. NaN before
+        anything has burned. Sliver removal deletes solid without generating
+        gas, so it pushes this below 1 -- read it alongside sliver_mass_total.
+        """
+        if self.mass_consumed <= 0.0:
+            return float("nan")
+        return self.mass_generated / self.mass_consumed
 
     def _select_tab(self, pressure):
         """Adopt the propellant tab covering `pressure` (openMotor selects it
@@ -665,6 +683,11 @@ class SimulationState:
         self.m_out = m_out
         self.active = True
         self.r_profile, self.g_profile, self.p_profile = r_profile, g_profile, p_profile
+        # Mass-conservation bookkeeping. unburned_now was measured before the
+        # front advanced, so recompute it from the post-step vc.
+        self.mass_generated += m_gen * dt_macro
+        self.mass_consumed = self.rho_p * (
+            unburned_initial - (self.active_volume_total - (vc - self.vc_extra)))
         return True
 
 

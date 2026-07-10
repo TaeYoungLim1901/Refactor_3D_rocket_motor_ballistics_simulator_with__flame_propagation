@@ -2,25 +2,30 @@
 
 ## Do not touch
 - `levelset.py` `@njit` kernels (`levelset_step_band`, `_max_abs_over_band`).
-- `geometry.py` marching-cubes A_b pipeline (`compute_burning_surface_*`).
+- `geometry.py` marching-cubes A_b pipeline (`compute_burning_surface_*`) —
+  it is accurate: on an exact analytic SDF it measures Ab to within 0.3%.
 - `quasi1d.py`, `ignition.py` internals (parameter pass-through is fine).
+- `levelset.reinitialize` must stay sub-cell accurate. Never reintroduce an
+  EDT of the sign mask (see below).
 
-## OPEN DEFECT: the chamber ODE is fed ~20% more mass than the grain loses
-`integral(m_gen dt)` exceeds `rho_p * (V_solid(0) - V_solid(end))` by 21% at
-the 1 mm default (1.14 at 1.4 mm, 1.33 at 0.5 mm — it gets WORSE with
-resolution, so this is not a convergence error). Consequences: Pc, thrust and
-total impulse are over-predicted; delivered Isp per kilogram of propellant
-actually consumed reads 172 s where the model's own c*/Cf chain implies
-139 s. Two measured contributions, both from the voxelized level set:
-- `compute_burning_surface_profile` overestimates Ab by ~4% at t=0 (against
-  the exact analytic BATES surface) and drifts to ~15% late in the burn. The
-  t=0 bias does not shrink with voxel size (3.8 / 2.7 / 3.8% at 1.0 / 0.7 /
-  0.5 mm): `build_grain_sdf` derives phi from an EDT of a voxel mask, so the
-  isosurface is bumpy from the start; sign-only EDT reinit roughens it further
-  as the burn proceeds.
-- The front regresses ~8% slower than the commanded r (core radius advances
-  9.08 mm/s where the burn-rate law asks for 9.86 mm/s + erosive).
-Do not paper over this by rescaling m_gen. See docs/MASTER_PLAN.md Step 1.5.
+## Mass conservation (fixed in Step 1.5; residual is bounded and converging)
+`SimulationState.mass_balance_ratio` = generated / consumed must stay near 1;
+a motor cannot burn mass its grain does not contain. Reference BATES at the
+1 mm default: **1.11** (was 1.21). Isolated level-set machinery (corner-free
+core, constant rate, no chamber): **1.025** (was 1.375).
+
+`reinitialize` used to be an EDT of the SIGN MASK. It could not know where
+inside a cell the interface lay, so it snapped the interface out to the cell
+boundary and regrew the grain on every call — a *bias*, not noise, which grew
+worse as the grid was refined. It is now `skfmm.distance` (sub-cell accurate,
+narrow-band). The interface no longer moves under reinitialization, so the
+old "only reinit after a full cell of travel" workaround is a cost control,
+not a correctness requirement.
+
+Residual ~11% on the full BATES: first-order discretization, converging under
+both refinements (dt/5 -> 1.086, 0.7 mm -> 1.081; flame-spread ignition adds
+~2% over full-core). It is NOT the old bias. Do not paper over it by rescaling
+m_gen — the honest fix is a volume-based mass source. See MASTER_PLAN Step 1.6.
 
 ## Conventions & invariants (violating these caused real bugs)
 - **φ > 0 = solid propellant** (positive-inside). Not the usual negative-inside.

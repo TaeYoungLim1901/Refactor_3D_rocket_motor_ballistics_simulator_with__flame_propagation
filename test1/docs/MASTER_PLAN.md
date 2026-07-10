@@ -14,7 +14,8 @@
 | 0.4 | 복셀 캡 → 경고+동의 정책 (D11) | S | USER | ✅ 코드완료, GUI 확인 대기 | (this) — 96 B/cell 실측 |
 | 1.1 | propellant.py + 내장 라이브러리 | M | headless | ✅ | (this) — Nakka 3종+legacy; MIT/RCS는 3.1로 이월 |
 | 1.2 | 3D 스택 propellant 스레딩 (비트 동일) | M | headless | ✅ | (this) |
-| **1.5** | **질량보존 결함 조사·수정 (Ab 편향 + 전선 지연)** | **L** | **USER** | 🔴 신규·최우선 | 1.2에서 발견 |
+| **1.5** | **질량보존 결함 수정 (서브셀 재초기화)** | **L** | **USER** | ✅ 1.21→1.11 | (this) |
+| **1.6** | **잔차 ~11% 해소 (체적 기반 m_gen)** | **M** | **USER** | ⬜ 후속 | 1.5에서 분리 |
 | 1.3 | erosive_enabled 기본 OFF (물리 변경) | S | USER | ⬜ | |
 | 1.4 | GUI 최소 노출 (추진제 콤보 + erosive 체크) | S | USER | ⬜ | |
 | 2.1 | motor.py + alerts.py + fileio/rsim.py | M | headless | ⬜ | |
@@ -236,19 +237,31 @@ Nakka - KNSB 5탭 (SI; k=1.1361, t=1520, m=39.9 공통):
   매크로 스텝마다 현재 pc로 탭 갱신). 부수: `burn_rate.saint_robert_si`가 SI 법칙 단일 정의,
   `quasi1d`/`pressure_quasi_steady`/`integrate_ballistics_step`가 SI `a_si` 사용. 골든 비트 동일. Gate: headless.
 
-- **1.5 (L, 신규 — 1.2 조사 중 발견, 최우선)** **질량보존 결함**.
-  $\int \dot m_{gen}\,dt$가 그리드에서 실제 사라진 고체 질량보다 **+21%**(1.0 mm 기본; 1.4 mm에서 +14%,
-  0.5 mm에서 **+33%** — 해상도를 높이면 악화되므로 수렴 오차가 아님). 결과: Pc·추력·총역적 과대예측,
-  실제 소모 추진제 기준 Isp가 172 s로 읽히나 모델 자신의 c*/Cf 체인은 139 s를 함의.
-  측정된 두 원인:
-  (a) `compute_burning_surface_profile`의 Ab가 t=0에 해석해 대비 **+3.8%**(1.0 mm), 연소 후반 **+15%**로 증가.
-      t=0 편향은 해상도 무관(1.0/0.7/0.5 mm → 3.8/2.7/3.8%) — `build_grain_sdf`가 복셀 마스크 EDT로 φ를 만들어
-      등위면이 처음부터 울퉁불퉁하고, 부호만 쓰는 EDT 재초기화가 연소 중 이를 더 거칠게 만듦.
-  (b) 전선이 명령 속도보다 **약 8% 느리게** 후퇴 (코어 반경 9.08 mm/s vs 법칙 9.86 mm/s + erosive).
-  **금지**: m_gen을 임의 스케일링해 덮는 것. 조사 방향: (i) 해석적 SDF 초기화(BATES/conical은 가능),
-  (ii) 서브셀 정확 재초기화 또는 재초기화 빈도 완화, (iii) Ab를 마칭큐브 대신 φ의 체적 미분
-  $A_b = -dV_{solid}/dw$로 측정, (iv) 최소 안전장치로 스텝별 질량보존 잔차를 진단 채널로 기록.
-  검증: 기준 BATES에서 $\int\dot m_{gen}dt$ / ρ·ΔV_solid < 1.02, Isp가 c*/Cf 체인과 2% 이내 정합.
+- **1.5 (L, 완료 — 1.2 조사 중 발견)** **질량보존 결함: `reinitialize`의 부호-마스크 EDT.**
+  **근본 원인.** 옛 `reinitialize`는 φ의 *부호 마스크*에 EDT를 걸었다. 이 방식은 등위면이 셀 내부 어디에 있는지
+  알 수 없으므로, 남은 추진제가 아무리 얇아도 gas에 인접한 solid 셀에 +dx를 부여한다 → 매 호출마다 등위면을
+  셀 경계로 밀어내며 **그레인을 다시 키운다**. 잡음이 아니라 **편향**이고, 격자를 조밀하게 할수록 악화됐다
+  (이것이 "해상도를 높이면 나빠지는" 이상 현상의 정체). 일정 속도 F로 1 s 후퇴시키는 통제 실험:
+  코어 반경이 20.000 mm여야 하는데 **15.886 mm(1.0 mm 복셀) / 12.750 mm(0.5 mm)**.
+  (`advance_levelset` docstring이 "매 스텝 재초기화하면 전선이 얼어붙는다"고 기록한 것도 같은 원인이었다.)
+  **marching cubes는 무죄**: 해석적 SDF에서 Ab 오차 −0.2%.
+  **수정.** `reinitialize` → `skfmm.distance` (fast marching, 선형보간으로 서브셀 계면 위치를 시드).
+  narrow-band(gamma+2셀)로 계산하고 원거리는 부호를 유지한 상수로 채움 — 밴드 내 값은 full FMM과 1e-17 일치,
+  0.5 mm에서는 기존 EDT보다 오히려 빠름. scikit-fmm 2025.6.23은 **py3.14에서 빌드됨** (Phase 3/4 리스크도 해소).
+  진단 `SimulationState.mass_balance_ratio` 신설 (기존 burnout 계산 재사용, 추가 비용 0).
+  **실측 결과.** 격리된 레벨셋(코너 없는 코어, 일정 속도, 완전 연소): **1.375 → 1.025**. 기준 BATES: **1.211 → 1.113**.
+  전선은 명령 반경에 −0.06% 이내 도달. 골든 편차: peak Pc **+0.4~0.5%**, peak F **+0.4~0.5%**,
+  총역적 **−7.8~−7.9%**, 연소시간 **−4.6%** (2.397→2.286 s, 68→64스텝). 골든 재생성함.
+  부수: `test_ignition_startup`의 5 s 상한 → 8 s (dgrain은 실제로 5.35 s에 완주; 상한이 짧아진 것).
+
+- **1.6 (M, 후속)** **잔차 ~11% 해소.** 1.5 이후 기준 BATES는 1.113. 이 잔차는 **수렴한다**
+  (dt/5 → 1.086, 0.7 mm → 1.081; 화염전파 점화가 full-core 대비 +2%), 즉 1차 이산화 오차이지 옛 편향이 아니다.
+  잔차 하한은 격리 실험의 1.025로, marching-cubes Ab와 레벨셋 소기 체적 사이의 불일치.
+  **정직한 해법**: $\dot m_{gen}$을 Ab 적분이 아니라 **레벨셋이 실제로 소기한 체적**에서 구한다 —
+  $\dot m_{gen} = \rho_p\,(V_{solid}(t) - V_{solid}(t+\Delta t))/\Delta t$, 슬라이스별로는 포트 면적 변화에서.
+  복셀 카운트는 양자화가 심하므로 **평활 Heaviside**(폭 ~dx)로 서브복셀 체적을 적분할 것.
+  주의: 슬리버 제거가 질량을 주입하게 되므로 별도 처리 필요. Ab는 Kn/보고용으로 유지.
+  **금지**: m_gen을 상수로 스케일링해 덮는 것. 검증: `mass_balance_ratio` < 1.02, Isp가 c*/Cf 체인과 2% 이내.
   물리 변경이므로 코딩 전 예상 편차 선언 + **USER 게이트**.
 - **1.3 (S, 물리 변경)** `erosive_enabled=False` 기본 (OFF 시 균일 r(Pc), g=0, p=pc). ON은 골든 비트 동일.
   **예상 편차: 기준 BATES 플래토 Pc·추력 감소 1–5% (실측하여 커밋 메시지+상태표 기록)**, OFF 골든 재생성
@@ -363,7 +376,7 @@ Nakka - KNSB 5탭 (SI; k=1.1361, t=1520, m=39.9 공통):
 |---|---|
 | RocketCEA on Windows/py3.14 (설치 실패 확실시) | D7 테이블 기반; 6.4a 스파이크는 py3.12; KNSB/KNDX/KNSU 테이블은 무조건 동봉 |
 | PyInstaller + VTK/pyvista/numba on py3.14 | collect_all + 런타임 훅; 실패 시 py3.12/3.13 빌드 venv; --selftest 스모크 |
-| scikit-fmm 등 openMotor 의존성 최신 파이썬 | 하니스 venv py3.12; 골든 커밋으로 재생성 시에만 필요 |
+| ~~scikit-fmm 최신 파이썬~~ | **해소**: scikit-fmm 2025.6.23이 py3.14에서 소스 빌드됨(Step 1.5에서 도입, 이제 test1 의존성) |
 | 3D 다중 그레인 메모리 | 그레인별 그리드 + D11 경고·동의(하드 캡 없음) + 스택용 거친 복셀 기본값 |
 | .ric 속성명 드리프트 | `_ric_raw` passthrough + Phase 3에서 핀 클론 기준 전사 후 매핑 확정 |
 | GPLv3 | D8: 블랙박스 하니스, 코드 복사 금지, 데이터 값만, README 크레딧 |

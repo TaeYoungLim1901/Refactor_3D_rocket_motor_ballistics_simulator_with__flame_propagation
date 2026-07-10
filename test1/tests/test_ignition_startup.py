@@ -12,6 +12,12 @@ from rocket_sim.ballistics import SimulationState
 from rocket_sim.grain_shapes import CGrainParams, DGrainParams, BatesGrainParams
 
 
+# These motors are nozzle-limited (At = 30 mm^2) and never pressurize far, so
+# they burn slowly: the D-grain reaches burnout at t = 5.35 s. The cut-off only
+# exists to stop a runaway test, not to assert a burn time.
+_MAX_TIME = 8.0
+
+
 def _run(shape, params, pct):
     grid = geometry.make_grid_isotropic(params.outer_radius, params.length, 1.0e-3)
     sim = SimulationState(shape, params, grid, pct, 30e-6, 6.0,
@@ -22,7 +28,7 @@ def _run(shape, params, pct):
         active = sim.step(0.05)
         peak = max(peak, sim.pc)
         n += 1
-        if not active or sim.t >= 5.0:
+        if not active or sim.t >= _MAX_TIME:
             break
     return n, peak, sim._burned_out
 

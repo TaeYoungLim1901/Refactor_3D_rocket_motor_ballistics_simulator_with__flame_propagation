@@ -1,0 +1,153 @@
+"""The chamber may not be fed propellant the grain does not contain.
+
+Guards the sub-cell reinitialization (levelset.reinitialize). Its predecessor
+took a Euclidean distance transform of the SIGN MASK, which cannot know where
+inside a cell the interface lies: it snapped the interface out to the cell
+boundary on every call, regrowing the grain. That inflated the generated mass
+by +37% on the cylinder case below and, being a quantization effect rather
+than a truncation error, it got WORSE as the grid was refined.
+"""
+
+import math
+
+import numpy as np
+import pytest
+
+from rocket_sim import geometry, levelset
+from rocket_sim.ballistics import SimulationState
+from rocket_sim.grain_shapes import BatesGrainParams
+
+R, RC, L = 0.030, 0.010, 0.100
+F0 = 0.010  # m/s, constant regression rate
+_PARAMS = BatesGrainParams(outer_radius=R, core_radius=RC, length=L)
+
+
+def _cylinder_phi(grid):
+    """phi = r - RC, extruded with no end caps: a corner-free core whose exact
+    regression is analytic."""
+    x2d, y2d = grid.meshgrid_2d()
+    return np.repeat((np.hypot(x2d, y2d) - RC)[:, :, None], grid.nz, axis=2)
+
+
+def _front_radius(phi, grid):
+    """Sub-voxel core radius: interpolate the phi=0 crossing along +x."""
+    i0, j, k = grid.nx // 2, grid.ny // 2, grid.nz // 2
+    seg = phi[i0:, j, k]
+    b = np.nonzero(seg > 0.0)[0][0]
+    a = b - 1
+    return abs(grid.x[i0 + a] + grid.dx * (-seg[a] / (seg[b] - seg[a])))
+
+
+def test_reinitialize_does_not_move_the_interface():
+    """A perfect signed-distance cylinder must survive reinitialization."""
+    grid = geometry.make_grid_isotropic(R, L, 1.0e-3)
+    phi = _cylinder_phi(grid)
+    before = _front_radius(phi, grid)
+    after = _front_radius(levelset.reinitialize(phi, grid.dx, grid.dy, grid.dz), grid)
+    assert after == pytest.approx(before, abs=1.0e-5)   # 10 um on a 1 mm cell
+
+
+def test_repeated_reinitialization_does_not_drift():
+    grid = geometry.make_grid_isotropic(R, L, 1.0e-3)
+    phi = _cylinder_phi(grid)
+    r0 = _front_radius(phi, grid)
+    for _ in range(20):
+        phi = levelset.reinitialize(phi, grid.dx, grid.dy, grid.dz)
+    assert _front_radius(phi, grid) == pytest.approx(r0, abs=1.0e-5)
+
+
+def test_reinitialize_preserves_sign_and_leaves_no_spurious_interface():
+    grid = geometry.make_grid_isotropic(R, L, 1.0e-3)
+    phi = _cylinder_phi(grid)
+    out = levelset.reinitialize(phi, grid.dx, grid.dy, grid.dz)
+    assert np.array_equal(out > 0.0, phi > 0.0)
+    # The far field is filled with a constant magnitude; two opposite-sign
+    # cells must never both be far field, or marching cubes would find a
+    # second, fictitious surface.
+    width = (levelset.DEFAULT_BAND_GAMMA_CELLS + levelset.REINIT_MARGIN_CELLS) * grid.dx
+    assert np.all(np.abs(out) <= width + 1e-12)
+    ab, _ = geometry.compute_burning_surface_profile(out, grid.dx, grid.dy, grid.dz)
+    assert ab == pytest.approx(2.0 * math.pi * RC * (grid.nz - 1) * grid.dz, rel=0.05)
+
+
+def test_reinitialize_is_a_noop_without_an_interface():
+    grid = geometry.make_grid_isotropic(R, L, 2.0e-3)
+    solid = np.ones((grid.nx, grid.ny, grid.nz))
+    assert levelset.reinitialize(solid, grid.dx, grid.dy, grid.dz) is solid
+
+
+def test_front_reaches_the_commanded_radius():
+    """Constant F for 1 s must advance the core by exactly F*t. The old reinit
+    reached 15.9 mm of the required 20.0 mm at this resolution."""
+    grid = geometry.make_grid_isotropic(R, L, 1.0e-3)
+    phi = _cylinder_phi(grid)
+    mask = geometry.compute_inhibited_mask(grid, "bates", _PARAMS)
+    F = np.where(~mask, F0, 0.0)
+    travel = 0.0
+    for _ in range(20):
+        phi = levelset.advance_levelset(phi, grid.dx, grid.dy, grid.dz, F, mask,
+                                        dt_total=0.05, reinit_every_n_steps=0)
+        travel += F0 * 0.05
+        if travel >= grid.dx:      # the cadence ballistics uses
+            phi = levelset.reinitialize(phi, grid.dx, grid.dy, grid.dz)
+            travel = 0.0
+    assert _front_radius(phi, grid) == pytest.approx(RC + F0 * 1.0, rel=0.01)
+
+
+def test_generated_mass_matches_swept_volume_on_a_corner_free_core():
+    """The level-set machinery in isolation: no chamber, no end caps, constant
+    rate, burned to extinction. This is the tightest the model gets -- 2.5%."""
+    grid = geometry.make_grid_isotropic(R, L, 1.0e-3)
+    phi = _cylinder_phi(grid)
+    mask = geometry.compute_inhibited_mask(grid, "bates", _PARAMS)
+    F = np.where(~mask, F0, 0.0)
+    r_burn = R - 2.0 * max(grid.dx, grid.dy)
+    x2d, y2d = grid.meshgrid_2d()
+    burnable = (x2d**2 + y2d**2) < r_burn**2
+
+    def burnable_volume():
+        return grid.voxel_volume * np.count_nonzero((phi > 0.0) & burnable[:, :, None])
+
+    v0 = burnable_volume()
+    generated = 0.0
+    travel = 0.0
+    _, pb_prev = geometry.compute_burning_surface_profile(phi, grid.dx, grid.dy, grid.dz, mask)
+    for _ in range(400):
+        phi = levelset.advance_levelset(phi, grid.dx, grid.dy, grid.dz, F, mask,
+                                        dt_total=0.05, reinit_every_n_steps=0)
+        travel += F0 * 0.05
+        if travel >= grid.dx:
+            phi = levelset.reinitialize(phi, grid.dx, grid.dy, grid.dz)
+            travel = 0.0
+        _, pb = geometry.compute_burning_surface_profile(phi, grid.dx, grid.dy, grid.dz, mask)
+        generated += float(np.sum(0.5 * (pb_prev + pb) * F0)) * grid.dz * 0.05
+        pb_prev = pb
+        if burnable_volume() <= 0.005 * v0:
+            break
+
+    exact = math.pi * (r_burn**2 - RC**2) * (grid.nz - 1) * grid.dz
+    assert generated / exact == pytest.approx(1.0, abs=0.05)
+
+
+def test_reference_bates_mass_balance_is_bounded():
+    """End-to-end, with end caps, flame-spread ignition and the chamber ODE.
+    The residual (~11%) is a first-order discretization error that converges
+    under dt and dx refinement -- it is NOT the old sign-mask bias, which
+    diverged. See docs/MASTER_PLAN.md Step 1.6.
+    """
+    params = BatesGrainParams(outer_radius=R, core_radius=RC, length=L)
+    grid = geometry.make_grid_isotropic(R, L, 1.0e-3)
+    sim = SimulationState("bates", params, grid, 0.0,
+                          math.pi / 4.0 * 0.00618**2, 6.0, igniter_mass=3.0e-3)
+    while sim.t < 5.0 and sim.step(0.05):
+        pass
+    assert sim.mass_consumed > 0.3          # the grain really burned
+    assert 1.0 <= sim.mass_balance_ratio < 1.15
+
+
+def test_mass_balance_ratio_is_nan_before_anything_burns():
+    params = BatesGrainParams(outer_radius=R, core_radius=RC, length=L)
+    grid = geometry.make_grid_isotropic(R, L, 2.0e-3)
+    sim = SimulationState("bates", params, grid, 0.0,
+                          math.pi / 4.0 * 0.00618**2, 6.0)
+    assert math.isnan(sim.mass_balance_ratio)
