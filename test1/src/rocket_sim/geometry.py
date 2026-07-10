@@ -195,6 +195,28 @@ def compute_free_volume(phi, voxel_volume):
     return float(np.count_nonzero(phi < 0.0)) * voxel_volume
 
 
+# Half-width of the smoothed Heaviside, in cells. 1.0 measures the volume of an
+# analytic cylinder to 0.01% and, unlike a raw voxel count, resolves a front
+# that has moved a fraction of a cell -- which is the common case at dt_macro.
+HEAVISIDE_EPS_CELLS = 1.0
+
+
+def smooth_solid_volume(phi, voxel_volume, eps):
+    """Sub-voxel volume (m^3) of the solid region (phi > 0), integrating the
+    standard C^1 smoothed Heaviside
+
+        H_eps(phi) = 1/2 (1 + phi/eps + sin(pi phi/eps)/pi),  |phi| < eps
+
+    A raw count of phi > 0 cells quantizes the interface to whole cells, so its
+    step-to-step DIFFERENCE is meaningless when the front advances less than a
+    cell per macro step. This does not quantize, which is what lets the mass
+    source be derived from the volume the level set actually swept.
+    """
+    x = np.clip(phi / eps, -1.0, 1.0)
+    solid_fraction = 0.5 * (1.0 + x + np.sin(math.pi * x) / math.pi)
+    return float(np.sum(solid_fraction)) * voxel_volume
+
+
 def compute_port_area_profile(phi, dx, dy):
     """(nz,) ndarray: local port (burned-away/gas) cross-sectional area at
     each z-slice, A(z_k) = count(phi[:, :, k] < 0) * dx*dy.

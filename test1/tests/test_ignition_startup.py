@@ -33,6 +33,13 @@ def _run(shape, params, pct):
     return n, peak, sim._burned_out
 
 
+# These assert that the motor LIGHTS -- that a degenerate initial burning area
+# is not mistaken for burnout. They are not pressure regressions. The bar was
+# 3 MPa while the Ab-integral mass source over-fed the chamber (the D-grain's
+# balance ratio was 1.22); with a conservative source it peaks at 2.66 MPa.
+_MIN_PEAK_PC = 2.0e6
+
+
 @pytest.mark.parametrize("shape,params", [
     ("cgrain", CGrainParams(0.030, 0.008, 0.0, 0.100)),
     ("dgrain", DGrainParams(0.030, 0.015, 0.100)),
@@ -41,7 +48,7 @@ def test_end_cap_seed_still_lights(shape, params):
     # seeding exactly on the bottom cap (0%) used to burn out on step 1
     n, peak, burned = _run(shape, params, 0.0)
     assert n > 20, (shape, "died early", n)
-    assert peak > 3.0e6, (shape, "never pressurized", peak / 1e6)
+    assert peak > _MIN_PEAK_PC, (shape, "never pressurized", peak / 1e6)
     assert burned, (shape, "should reach real burnout at the end")
 
 

@@ -8,24 +8,31 @@
 - `levelset.reinitialize` must stay sub-cell accurate. Never reintroduce an
   EDT of the sign mask (see below).
 
-## Mass conservation (fixed in Step 1.5; residual is bounded and converging)
-`SimulationState.mass_balance_ratio` = generated / consumed must stay near 1;
-a motor cannot burn mass its grain does not contain. Reference BATES at the
-1 mm default: **1.11** (was 1.21). Isolated level-set machinery (corner-free
-core, constant rate, no chamber): **1.025** (was 1.375).
+## Mass conservation (Steps 1.5 + 1.6) — two fixes, do not undo either
+`SimulationState.mass_balance_ratio` = generated / consumed must stay within
+~2% of 1: a motor cannot burn mass its grain does not contain. It is a real
+check — the numerator comes from a smoothed-Heaviside swept volume, the
+denominator from an independent voxel count of the gas region — and it holds
+across all grain shapes (0.983–1.010). `Isp` per kilogram actually consumed
+now agrees with the model's own c*·Cf chain (135 s vs 134 s); it used to read
+155–172 s, which is impossible.
 
-`reinitialize` used to be an EDT of the SIGN MASK. It could not know where
-inside a cell the interface lay, so it snapped the interface out to the cell
-boundary and regrew the grain on every call — a *bias*, not noise, which grew
-worse as the grid was refined. It is now `skfmm.distance` (sub-cell accurate,
-narrow-band). The interface no longer moves under reinitialization, so the
-old "only reinit after a full cell of travel" workaround is a cost control,
-not a correctness requirement.
+1. **`reinitialize` was an EDT of the SIGN MASK.** It could not know where
+   inside a cell the interface lay, so it snapped the interface to the cell
+   boundary and regrew the grain on every call — a *bias*, worse as the grid
+   was refined. Now `skfmm.distance` (sub-cell accurate, narrow-band). The
+   interface no longer moves under reinitialization, so the old "only reinit
+   after a full cell of travel" rule is a cost control, not a correctness one.
+2. **`m_gen` was the trapezoidal Ab integral** `rho_p * int(Pb(z) r(z) dz)`.
+   Coarea holds in the continuum, but marching cubes measures the discrete
+   isosurface, which is rougher than the surface the front sweeps — it ran
+   ~11% high on BATES, 22% on the D-grain. `m_gen` is now `rho_p * (swept
+   volume)/dt` via `geometry.smooth_solid_volume` (a raw voxel count cannot
+   see a front that moved a fraction of a cell). Ab is still measured — for Kn
+   and the erosive quasi-1D profile — just not for the mass balance.
 
-Residual ~11% on the full BATES: first-order discretization, converging under
-both refinements (dt/5 -> 1.086, 0.7 mm -> 1.081; flame-spread ignition adds
-~2% over full-core). It is NOT the old bias. Do not paper over it by rescaling
-m_gen — the honest fix is a volume-based mass source. See MASTER_PLAN Step 1.6.
+Never rescale `m_gen` by a fudge factor to make the ratio close; that hides
+whichever of the two measurements has drifted.
 
 ## Conventions & invariants (violating these caused real bugs)
 - **φ > 0 = solid propellant** (positive-inside). Not the usual negative-inside.

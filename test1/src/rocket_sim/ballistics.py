@@ -341,11 +341,15 @@ class SimulationState:
         self.thrust = 0.0
         self.m_gen = 0.0
         self.m_out = 0.0
+        # Sub-voxel solid volume, carried across steps: the mass source is its
+        # decrease (see step()). Cached, so one Heaviside integral per step.
+        self._eps = geometry.HEAVISIDE_EPS_CELLS * min(grid.dx, grid.dy, grid.dz)
+        self._solid_volume = geometry.smooth_solid_volume(
+            self.phi, grid.voxel_volume, self._eps)
         # Mass-conservation diagnostic: the chamber ODE's cumulative grain
-        # source vs the propellant the grid has actually lost. They must agree
-        # -- a motor cannot burn mass its grain does not contain. See
-        # mass_balance_ratio; both terms are free (the burnout check already
-        # measures the unburned volume every step).
+        # source vs the propellant the grid has actually lost, measured
+        # independently by voxel count. They must agree -- a motor cannot burn
+        # mass its grain does not contain. See mass_balance_ratio.
         self.mass_generated = 0.0
         self.mass_consumed = 0.0
         self.active = self.ab > 0.0
@@ -382,8 +386,12 @@ class SimulationState:
     def mass_balance_ratio(self):
         """mass_generated / mass_consumed. 1.0 is exact conservation; above 1
         the chamber is being fed propellant the grain never had. NaN before
-        anything has burned. Sliver removal deletes solid without generating
-        gas, so it pushes this below 1 -- read it alongside sliver_mass_total.
+        anything has burned.
+
+        The two are measured independently -- the source from a smoothed
+        Heaviside volume, the denominator from a voxel count of the gas region
+        (via vc) -- so this is a real check, not an identity. Both exclude the
+        mass deleted by sliver removal.
         """
         if self.mass_consumed <= 0.0:
             return float("nan")
@@ -652,16 +660,28 @@ class SimulationState:
         # this exact (phi, mask) pair (see _cached_profile note in __init__).
         self._cached_profile = (ab_new, pb_profile_new)
 
-        # trapezoidal-averaged Pb(z) for the mass-generation rate realized
-        # over this step (Pb(z) evolves continuously within the step;
-        # pb_profile/pb_profile_new are only its endpoint samples) -- same
-        # pattern the scalar Ab used before, generalized per-slice. A sliver
-        # consumed this step still contributes its ordinary surface burning
-        # via the start-of-step pb_profile half-weight (it was burning when
-        # the step began), but its remaining bulk mass adds nothing here --
-        # pb_profile_new already excludes it, and no mass/dt source term is
-        # added (see the sliver comment above _consume_slivers' call site).
-        m_gen = self.rho_p * float(np.sum(0.5 * (pb_profile + pb_profile_new) * r_profile)) * self.grid.dz
+        # Mass generation = the propellant the front actually swept this step.
+        #
+        # This used to be rho_p * integral(Pb(z) r(z) dz) dt, the trapezoidal
+        # Ab integral. Both are the coarea formula, but only in the continuum:
+        # marching cubes measures the area of the discrete isosurface, which is
+        # rougher than the smooth surface the front sweeps, so the integral ran
+        # 11% above the volume the grain actually lost -- the motor burned mass
+        # it did not have. Differencing the swept volume is conservative by
+        # construction, and needs the smoothed Heaviside because at dt_macro
+        # the front usually moves a fraction of a cell (a voxel count would
+        # read zero, then a whole cell layer). Ab is still measured, for Kn and
+        # the erosive quasi-1D profile -- just no longer for the mass balance.
+        #
+        # Sliver removal deletes solid geometrically, without burning it, so
+        # its volume is excluded rather than dumped into the chamber over one
+        # dt (which drove a detonation-like Pc spike -- see _consume_slivers).
+        solid_volume_new = geometry.smooth_solid_volume(
+            self.phi, self.grid.voxel_volume, self._eps)
+        swept = (self._solid_volume - solid_volume_new
+                 - self.sliver_mass_last / self.rho_p)
+        self._solid_volume = solid_volume_new
+        m_gen = self.rho_p * max(swept, 0.0) / dt_macro
 
         # Igniter source term: active while t < t_ig (constant-rate,
         # end-burning charge). Added only to the ODE's generation term --
@@ -683,11 +703,14 @@ class SimulationState:
         self.m_out = m_out
         self.active = True
         self.r_profile, self.g_profile, self.p_profile = r_profile, g_profile, p_profile
-        # Mass-conservation bookkeeping. unburned_now was measured before the
-        # front advanced, so recompute it from the post-step vc.
+        # Mass-conservation bookkeeping. The denominator is a voxel count of
+        # the gas region (through vc), independent of the Heaviside integral
+        # the source above uses, so the ratio is a real check. Sliver mass left
+        # the grid without burning, so neither side counts it.
         self.mass_generated += m_gen * dt_macro
         self.mass_consumed = self.rho_p * (
-            unburned_initial - (self.active_volume_total - (vc - self.vc_extra)))
+            unburned_initial - (self.active_volume_total - (vc - self.vc_extra))
+        ) - self.sliver_mass_total
         return True
 
 

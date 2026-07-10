@@ -129,11 +129,11 @@ def test_generated_mass_matches_swept_volume_on_a_corner_free_core():
     assert generated / exact == pytest.approx(1.0, abs=0.05)
 
 
-def test_reference_bates_mass_balance_is_bounded():
+def test_reference_bates_mass_balance_closes():
     """End-to-end, with end caps, flame-spread ignition and the chamber ODE.
-    The residual (~11%) is a first-order discretization error that converges
-    under dt and dx refinement -- it is NOT the old sign-mask bias, which
-    diverged. See docs/MASTER_PLAN.md Step 1.6.
+    The source is the swept volume; the denominator is an independent voxel
+    count of the gas region. Deriving the source from the Ab integral instead
+    left this at 1.11 -- the motor burned mass its grain did not have.
     """
     params = BatesGrainParams(outer_radius=R, core_radius=RC, length=L)
     grid = geometry.make_grid_isotropic(R, L, 1.0e-3)
@@ -142,7 +142,31 @@ def test_reference_bates_mass_balance_is_bounded():
     while sim.t < 5.0 and sim.step(0.05):
         pass
     assert sim.mass_consumed > 0.3          # the grain really burned
-    assert 1.0 <= sim.mass_balance_ratio < 1.15
+    assert abs(sim.mass_balance_ratio - 1.0) < 0.02
+
+
+def test_smooth_solid_volume_beats_a_voxel_count_on_a_known_cylinder():
+    grid = geometry.make_grid_isotropic(R, L, 1.0e-3)
+    phi = _cylinder_phi(grid)
+    box = ((grid.x[-1] - grid.x[0] + grid.dx) * (grid.y[-1] - grid.y[0] + grid.dy))
+    exact = (box - math.pi * RC**2) * grid.nz * grid.dz
+    smooth = geometry.smooth_solid_volume(
+        phi, grid.voxel_volume, geometry.HEAVISIDE_EPS_CELLS * grid.dx)
+    assert smooth == pytest.approx(exact, rel=5e-4)
+
+
+def test_smooth_solid_volume_resolves_a_sub_cell_front_shift():
+    """The property the mass source depends on: a front that moves a tenth of
+    a cell must change the measured volume, which a voxel count cannot see."""
+    grid = geometry.make_grid_isotropic(R, L, 1.0e-3)
+    phi = _cylinder_phi(grid)
+    eps = geometry.HEAVISIDE_EPS_CELLS * grid.dx
+    shift = 0.1 * grid.dx
+    v0 = geometry.smooth_solid_volume(phi, grid.voxel_volume, eps)
+    v1 = geometry.smooth_solid_volume(phi - shift, grid.voxel_volume, eps)
+    # solid shrinks by (core surface) * shift
+    expected = 2.0 * math.pi * RC * grid.nz * grid.dz * shift
+    assert v0 - v1 == pytest.approx(expected, rel=0.05)
 
 
 def test_mass_balance_ratio_is_nan_before_anything_burns():
