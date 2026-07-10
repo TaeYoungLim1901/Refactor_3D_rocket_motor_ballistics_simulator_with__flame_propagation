@@ -1,0 +1,353 @@
+# MASTER PLAN — 통합 SRM 시뮬레이터 (test1/ 대개편)
+
+> **실행 지침**: 새 세션은 이 파일 + `test1/CLAUDE.md`만 읽고 임의 Phase를 실행할 수 있어야 한다.
+> 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
+> 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
+
+## 상태 체크리스트
+
+| Step | 내용 | 크기 | 게이트 | 상태 | 커밋 |
+|---|---|---|---|---|---|
+| 0.1 | MASTER_PLAN 커밋 + CLAUDE.md 갱신 | S | headless | ✅ | (this) |
+| 0.2 | pyyaml 설치 + requirements 핀 | S | headless | ⬜ | |
+| 0.3 | 3D 골든 베이스라인 자동화 | M | headless | ⬜ | |
+| 0.4 | 복셀 캡 → 경고+동의 정책 (D11) | S | USER | ⬜ | |
+| 1.1 | propellant.py + 내장 라이브러리 | M | headless | ⬜ | |
+| 1.2 | 3D 스택 propellant 스레딩 (비트 동일) | M | headless | ⬜ | |
+| 1.3 | erosive_enabled 기본 OFF (물리 변경) | S | USER | ⬜ | |
+| 1.4 | GUI 최소 노출 (추진제 콤보 + erosive 체크) | S | USER | ⬜ | |
+| 2.1 | motor.py + alerts.py + fileio/rsim.py | M | headless | ⬜ | |
+| 2.2 | fileio/ric.py (.ric 왕복) | M | headless | ⬜ | |
+| 3.1 | openMotor 비교 하니스 + 골든 10종 + notes | L | headless | ⬜ | |
+| 4.1 | regression2d.py + EndBurner 파라미터 | L | headless | ⬜ | |
+| 4.2 | sim0d.py quasi-steady + CLI + BATES 패리티 | L | headless | ⬜ | |
+| 4.3 | multi-grain 패리티 10종 + massFlux 체인 | M | headless | ⬜ | |
+| 4.4 | 0D transient-ODE 변형 | M | USER(Phase말) | ⬜ | |
+| 5.1 | 문서 컨트롤러 + 메뉴바 (기존 GUI 위) | M | USER | ⬜ | |
+| 5.2 | 단일 창 전환 + run_0d 워커 경로 | L | USER | ⬜ | |
+| 5.3 | 채널 셀렉터 + 타임 슬라이더 + 그레인 이미지 | M | USER | ⬜ | |
+| 5.4 | 추진제 편집기 + 단위 환경설정 | M | USER | ⬜ | |
+| 5.5 | Undo/Redo + Theory/About + CSV/ENG export (+.bsx 선택) | M | USER | ⬜ | |
+| 6.1 | 실측 오버레이 + a/n·c*eff 특성화 | M | USER | ⬜ | |
+| 6.2 | two-phase 손실 + σp 온도 민감도 | M | USER | ⬜ | |
+| 6.3 | 케이스/하드웨어 모듈 | M | USER | ⬜ | |
+| 6.4a | RocketCEA 스파이크 (타임박스) | S | headless | ⬜ | |
+| 6.4b | 테이블 기반 열화학 | M | USER | ⬜ | |
+| 7.1 | ChamberModel+GrainState3D 추출 (비트 동일) | L | headless | ⬜ | |
+| 7.2 | motor3d.py 다중 그레인 3D | L | USER | ⬜ | |
+| 7.3 | quasi-1D g_inlet 체인 (erosive 시) | M | headless | ⬜ | |
+| 7.4 | 다중 그레인 3D 시각화 | M | USER | ⬜ | |
+| 8.1 | PyInstaller onedir 빌드 | L | USER | ⬜ | |
+| 8.2 | 아이콘/README/최종 스위프 | S | USER | ⬜ | |
+
+---
+
+## 0. Context (왜 이 작업인가)
+
+test1/은 3D level-set burnback + chamber ODE 기반 SRM Internal Ballistics (강내탄도학) 시뮬레이터다.
+사용자 요구: openMotor(reilleya/openMotor, GPLv3)와의 결과 차이 원인 규명 및 수정, openMotor 전 기능 +
+타 시뮬레이터 유용 기능을 포괄하는 **통합 시뮬레이터**로 확장. 3D 연산은 체크박스 on/off 옵션화,
+0D 모드(quasi-steady + transient 토글)를 기본으로. UI는 openMotor식 단일 화면(메뉴바 + 좌측 블록 패널).
+PyInstaller onedir로 exe 배포. 구현 중 openMotor를 직접(헤드리스) 구동해 배치 비교·검증.
+
+### 사용자 확정 결정 (재론 금지)
+1. 0D 기본 모드 = openMotor 동일 quasi-steady + transient chamber-ODE 토글 (둘 다).
+2. Multi-grain (다중 그레인) 스택: **0D와 3D 모두** 지원 (이종 형상 혼합 가능).
+3. 확장 기능 **4종 전부**: (a) 시험 데이터 오버레이 + a/n·c*eff 특성화, (b) Two-phase loss + σp 온도 민감도,
+   (c) 케이스/하드웨어 설계, (d) 열화학 커플링(CEA/PEP — 테이블 기반, live CEA는 스파이크 성공 시).
+4. 패키징: PyInstaller **onedir**, windowed exe.
+5. **3D 복셀 캡 해제**: 하드 에러(400/축, 20M) 제거 → 예상 메모리 경고 + 사용자 동의 시 무제한 진행.
+
+---
+
+## 1. 차이 원인 분석 (openMotor 소스 검증 결과 — 물리 판단의 근거)
+
+크기 순. openMotor는 `staging` 브랜치 소스에서 직접 확인함.
+
+**① Propellant Data (추진제 물성) — 지배적 원인.**
+- test1: ρ=1841 kg/m³, 단일 (a,n)=(5.13 mm/s/MPaⁿ, 0.32), T0=1600 K, γ=1.13, R=200, 전달 c*=870 m/s (η=0.976).
+- openMotor "Nakka - KNSB": ρ=**1750** (−5.2%), **5구간 압력별 (a,n) 테이블**(Nakka 실측 fit),
+  γ=1.1361, T0=1520 K, M=39.9 g/mol → 이상 c*≈885 m/s, **c* 효율 없음**.
+- 예: Pc=2 MPa에서 r: test1 6.4 mm/s vs openMotor 7.7 mm/s (≈20% 차).
+  $P_c \propto (\rho_p\, a\, c^*)^{1/(1-n)}$이므로 지수적으로 증폭 → 수십 % Pc/추력 차이의 주범.
+- **판단**: Nakka 탭 데이터가 실측 fit이므로 채택. 단 ρ는 편집 가능 필드(실측 주입 권장). 기존 상수는
+  "KNSB (legacy)" 프리셋으로 보존(회귀 기준 재현용).
+
+**② Chamber Closure (연소실 폐합).** openMotor는 ODE가 아니라 매 스텝 대수식
+$P_c = (K_n \rho_p a c^*)^{1/(1-n)}$ (자유 체적/과도 없음, explicit Euler dt=0.03 s, **직전 스텝 압력** 사용).
+test1은 자유 체적 질량수지 ODE. **과도 구간(점화/테일오프)은 test1이 더 현실적** — 둘 다 제공(토글).
+
+**③ Erosive Burning (침식 연소).** openMotor 없음. test1은 Lenoir–Robillard 항이 **항상 ON인데
+계수 α=1e-5, β=1.0이 미보정 placeholder** (constants.py) → 근거 없는 체계적 +편차.
+**판단: 기본 OFF** (KNSB용 L-R 계수 실측치: Insufficient Evidence). 플래그로 보존.
+
+**④ 기하 이산화.** openMotor는 2.5D FMM 맵(mapDim=750 픽셀) × 길이 압출; test1은 3D voxel level-set(1 mm).
+각각 양자화 오차 수 % 이내. 3D가 일반성(콘, 엔드캡, DXF 3D 효과) 우위 — 옵션으로 유지.
+
+**⑤ 기타.** burnout 기준(openMotor: web≤0.254 mm, 추력<피크 0.1% 종료 vs test1: 미연분율 2% + blowdown),
+점화(openMotor: 150 psi 시드 즉시 전면 점화 vs test1: 화염전파+이그나이터), 노즐 침식/슬래그(openMotor만 있음).
+
+**수정 방향 요약**: 추진제 탭형 추상화 + openMotor 데이터 도입, 0D quasi-steady 모드로 직접 검증,
+erosive 기본 OFF, motorlib 헤드리스 배치 비교 하니스 구축.
+
+---
+
+## 2. 고정 아키텍처 결정 (D1–D12)
+
+| # | 결정 | 근거 |
+|---|---|---|
+| D1 | 0D 그레인 후퇴는 기존 `build_2d_cross_section_mask`+`sdf_from_mask_2d` 재사용한 2D EDT 맵(≈750px/직경) + BATES/EndBurner/Conical은 해석식 fast path | EDT=연속극한에서 FMM과 동일; 10개 형상+DXF 단일 경로; 목표 패리티 1–2% |
+| D2 | 0D quasi-steady 루프는 motorlib 의미론 복제: explicit Euler, 직전 스텝 압력으로 후퇴·탭 선택, web burnout 2.54e-4 m, 추력<피크 0.1% 종료. 세부 의미론은 Phase 3에서 클론 소스를 읽고 `docs/openmotor_notes.md`에 전사 후 구현 | 패리티는 공식이 아니라 이산화까지 같아야 달성 |
+| D3 | 0D transient는 기존 ballistics ODE 적분 루틴 재사용, 스칼라 Ab(w), $V_{gas}=V_{ch}-\sum V_{solid,i}(w)$ | ODE 구현 단일화 |
+| D4 | 3D multi-grain = **그레인별 독립 level-set 그리드 + 공유 ChamberModel** | 메모리 비례, 기존 불변식 보존, 단일 그레인 경로 비트 동일 유지 |
+| D5 | GUI는 문서 주도(`gui/document.py`의 MotorConfig); undo/redo = 스냅샷 스택(cap 100) | 문서가 작은 dict라 스냅샷이 자명하게 정확 |
+| D6 | undo/redo, .bsx, live-CEA는 각 Phase 마지막 배치, 개별 드롭 가능 | 리스크 격리 |
+| D7 | 열화학은 **테이블 기반**(오프라인 CEA 생성 JSON); live RocketCEA는 py3.12 tools venv 스파이크 성공 시만 | RocketCEA는 Fortran 컴파일 필요, py3.14 휠 없음 |
+| D8 | GPLv3 위생: openMotor 클론은 `tools/openmotor_compare/` (gitignored) 블랙박스 전용. 수식은 재구현, **데이터 값**(추진제 상수)만 사용. README에 크레딧 | 라이선스 독립성 |
+| D9 | erosive 기본 OFF (0D는 애초 미탑재, 3D는 `erosive_enabled` 플래그) | §1-③ |
+| D10 | 내부 전량 SI; `units.py`가 위젯/CSV 경계에서만 변환 (metric/imperial 환경설정) | .ric 및 기존 내부와 일치 |
+| D11 | **복셀 캡 정책**: 하드 raise 제거. `geometry`는 예상 메모리(GB) 추정치를 반환, GUI는 소프트 임계(기본 20M voxel) 초과 시 동의 다이얼로그, 헤드리스는 경고 로그 + 파라미터로 무시 가능 | 사용자 확정 요구 #5 |
+| D12 | UI 라벨은 영어 유지(openMotor 용어 1:1 대응) | 비교·문서화 용이. 요청 시 후속 한글화 |
+
+---
+
+## 3. 목표 모듈 구조
+
+```
+test1/src/rocket_sim/
+├── constants.py        # 축소: 환경 상수만 (P_AMBIENT, G0, LR 기본값, 화염전파). 추진제 데이터 이탈
+├── propellant.py       # NEW: Propellant/PropellantTab + 내장 라이브러리 (openMotor 20종 + KNSB legacy)
+├── motor.py            # NEW: MotorConfig 문서 스키마(grains/nozzle/config/propellant + rsim 확장), validate()
+├── regression2d.py     # NEW: GrainRegressionMap (2D EDT 맵: Ab/perimeter/faceArea/volume vs web) + 해석식 fast path
+├── sim0d.py            # NEW: 0D 엔진 (quasi-steady + transient-ODE), multi-grain, 채널 기록, 종료 조건
+├── alerts.py           # NEW: SimAlert(ERROR/WARNING) + 설계 검사 (port/throat, massFlux, maxP, 탭 범위)
+├── units.py            # NEW: SI 내부 ↔ 표시 단위 변환 레지스트리
+├── fileio/             # NEW: rsim.py(.rsim YAML 자체 포맷) / ric.py(.ric 왕복) / eng.py(RASP) /
+│                       #      bsx.py(BurnSim) / csv_export.py / testdata.py(실측 CSV)
+├── ext/                # NEW: characterize.py(a,n,c*eff 피팅) / twophase.py(2상+σp) /
+│                       #      hardware.py(케이스/라이너) / thermochem.py(테이블 열화학)
+├── ballistics.py       # Phase 7에서 ChamberModel+GrainState3D 추출 (공개 표면 비트 동일 유지)
+├── motor3d.py          # NEW (Phase 7): MotorSim3D 다중 그레인 오케스트레이터
+├── geometry.py         # 캡 정책 변경(D11)만; levelset.py 커널 동결, quasi1d.py는 g_inlet 파라미터만 추가
+└── gui/
+    ├── main_window.py      # 재작성: 단일 창 (메뉴바 + 좌 motor_panel + 우 결과 영역)
+    ├── document.py         # NEW: MotorDocument (dirty, undo 스택, changed 시그널)
+    ├── motor_panel.py      # NEW: 좌측 블록 — 추진제 콤보, 엔진 콤보[0D QS|0D ODE], "3D simulation" 체크박스,
+    │                       #      그레인 테이블(+Nozzle/Config/3D설정/Hardware 행), Add/Edit/Del/Copy/Up/Down, Run
+    ├── grain_forms.py      # NEW: param_panel에서 형상별 폼 추출 (mm 직경 관례 유지)
+    ├── editor_dialogs.py   # NEW: Grain/Nozzle/Config/3D설정 편집 다이얼로그
+    ├── propellant_editor.py# NEW: 추진제 관리자 (탭 테이블 + burn-rate 미리보기; 사용자 추진제는
+    │                       #      %LOCALAPPDATA%/rocket_sim/propellants.yaml 영속)
+    ├── preferences_dialog.py # NEW: 단위 환경설정 (QSettings)
+    ├── grain_image_panel.py  # NEW: 그레인별 2D 후퇴 맵 이미지 (슬라이더 연동 contour)
+    ├── plot_panel.py       # 확장: 채널 셀렉터, 타임 슬라이더, 실측 오버레이
+    ├── stats_panel.py / viz_panel.py / animation.py / theory_panel.py  # 재사용 (viz는 3D 체크 시 lazy 생성)
+    └── sim_worker.py       # 확장: run_0d 전체 실행 경로 추가 (기존 3D step 경로·payload 키 불변)
+
+test1/tools/gen_3d_baseline.py            # 3D 골든 CSV 재생성 도구
+test1/tools/openmotor_compare/            # 클론+venv-om(py3.12)+골든 생성 (gitignored 클론)
+test1/tests/golden/                       # 커밋되는 골든 CSV (3D 기준 + openmotor/*.csv)
+test1/docs/{MASTER_PLAN,openmotor_notes,parity_report}.md
+test1/packaging/{rocket_sim.spec,build.ps1,rthook_env.py}
+```
+
+**레이어 규칙**: `propellant/motor/regression2d/sim0d/alerts/units/fileio/ext`는 gui·VTK·Qt를 절대 import하지 않는다
+(0D 헤드리스 및 경량 패키징 보장). 3D 스택은 propellant/motor의 소비자.
+
+---
+
+## 4. 문서 스키마 (.rsim / .ric)
+
+`.rsim` = YAML, `{version:[1,0], type:motor, data:{...}, rsim:{...}}`.
+`data`는 openMotor `.ric` v0.4.0의 `data{config,grains,nozzle,propellant}`와 **동일 레이아웃**(SI, 직경 단위 m):
+- config: ambPressure 101325 / timestep 0.03 / burnoutWebThres 2.54e-4 / burnoutThrustThres 0.001 /
+  mapDim 750 / maxPressure 1.0342e7 / maxMassFlux 1406.5 / minPortThroat 2.0 / igniterPressure 1.0342e6
+- nozzle: {throat, exit, throatLength, divAngle, convAngle, efficiency, erosionCoeff, slagCoeff}
+- propellant: {name, density, tabs:[{minPressure,maxPressure,a,n,k,t,m}]}  # a: m/(s·Paⁿ), m: g/mol
+- grains: [{type: "BATES"|..., properties:{diameter, coreDiameter, length, inhibitedEnds, ...}}]
+
+`rsim` 확장 블록 (`.ric` export 시 드롭): engine(0d_qs|0d_ode|3d), losses{cd, cstarEff},
+igniter{mass, burnTime}, erosive{enabled, alpha, beta}, chamber{vcExtra, grainGaps[]},
+three_d{voxelSize, dtMacro, maxTime, ignitionMode, ignitionHeightPct, vFlame},
+propellantExtra{particleFraction, cs, sigmaP, tRef}, hardware{...}, testdata{...}.
+
+`.ric` 매핑: 형상 키 ↔ openMotor 타입 문자열(bates→BATES, moon→Moon Burner, rodtube→Rod and Tube,
+dxf→Custom Grain(폴리곤 export) 등), 반경→직경 변환, 미지 키는 `_ric_raw` passthrough로 무손실 왕복.
+대응 불가 항목은 **경고 목록으로 명시** (무단 드롭 금지). 정확한 속성명은 Phase 3에서 클론 소스로 확정.
+
+**핵심 클래스** (`propellant.py` / `motor.py`):
+- `PropellantTab(min_pressure, max_pressure, a, n, k, t, m)` → 파생 `r_gas=8314/m`, `c_star_ideal` (기존 `ballistics.c_star_ideal` 공식).
+- `Propellant(name, density, tabs, particle_fraction=0, cs=0, sigma_p=0, t_ref=293.15)`;
+  `get_tab(p)` nearest-tab fallback + out_of_range 알림; `burn_rate(p, t_grain)` = $a\,e^{\sigma_p(T_g-T_{ref})}p^n$.
+- 내장: **Nakka - KNSB** (ρ=1750, 5탭 — 아래 표), Nakka - KNDX(ρ=1785, 5탭), KNSU, MIT/RCS 등
+  openMotor staging 전체(Phase 3 클론의 `uilib/defaults.py`에서 값 추출), **KNSB (legacy)**:
+  단일 탭 ρ=1841, a_SI=5.13e-3/(1e6)^0.32≈6.167e-5, n=0.32, k=1.13, t=1600, m=8314/200=41.57
+  (+ 문서에 cstarEff 0.976) — 현행 상수 완전 보존용.
+
+Nakka - KNSB 5탭 (SI; k=1.1361, t=1520, m=39.9 공통):
+
+| minP (Pa) | maxP (Pa) | a | n |
+|---|---|---|---|
+| 103425 | 806715 | 1.9253259619746373e-06 | 0.625 |
+| 806715 | 1503110 | 0.6656608561590813 | -0.313 |
+| 1503110 | 3792250 | 0.009528121181782798 | -0.0145 |
+| 3792250 | 7032900 | 2.709667768835332e-06 | 0.5245 |
+| 7032900 | 10673460 | 0.00417677261069904 | 0.059 |
+
+---
+
+## 5. 단계별 계획 (Phase 0–8)
+
+**공통 검증** (PowerShell 5.1, `&&` 금지):
+`$env:PYTHONPATH='d:\vibecoding\test1\src'; d:\vibecoding\test1\venv\Scripts\python.exe -m pytest d:\vibecoding\test1\tests\ -q`
+— 기존 **55개** 테스트 전 스텝 그린 유지. 1 Step = 1 커밋(파일 명시 스테이징), 커밋 메시지 말미에 측정 편차 기재.
+"USER 게이트" 표기 스텝은 사용자 GUI 확인 후 다음 진행.
+
+### Phase 0 — 기반 작업
+- **0.1 (S)** 이 문서를 `test1/docs/MASTER_PLAN.md`로 커밋(+상태 체크리스트 헤더), `test1/CLAUDE.md` 갱신
+  (Python **3.14.6** 명기 — 3.13 아님, PyYAML/PyInstaller 미설치 사실, 플랜 포인터), 메모리 갱신. Gate: headless.
+- **0.2 (S)** `pyyaml` 설치 + `test1/requirements.txt` 핀. 검증: import. Gate: headless.
+- **0.3 (M)** **3D 골든 베이스라인 자동화**: `tools/gen_3d_baseline.py` (GUI 기본 BATES, igniter 0 g / 3 g 두 변형,
+  erosive 현행 ON) → `tests/golden/baseline_3d_bates*.csv` (t,pc,thrust,ab,vc,m_gen,m_out 전체 정밀도) +
+  `tests/test_3d_regression.py` (rtol=1e-12). 수동 motor_data.csv 프로토콜 대체. 실행 >120 s면 절단 골든+
+  거친 복셀 완주 케이스 병행(측정 후 결정, 테스트 docstring에 기록). Gate: headless.
+- **0.4 (S)** **복셀 캡 정책 전환 (D11, 사용자 요구)**: geometry.py의 하드 raise 제거 →
+  `estimate_grid_cost(...)` 헬퍼(복셀 수 + 예상 RAM GB; 복셀당 바이트는 구현 시 실측하여 상수화,
+  φ/F/EDT 임시 포함 대략 50–100 B/voxel) 신설. GUI: 소프트 임계(20M) 초과 시
+  QMessageBox 경고("예상 메모리 ~X GB, 계속?") Yes 시 진행; 헤드리스 `run_simulation`은 경고 로그만
+  (파라미터 `voxel_warn_threshold` 무시 가능). 기존 캡 상수는 소프트 임계 기본값으로 재사용.
+  편차: 없음(기본 동작 동일, 상한만 개방). **Gate: USER** (대형 그리드 다이얼로그 확인).
+
+### Phase 1 — 추진제 모델
+- **1.1 (M)** `propellant.py` + 내장 라이브러리 + `tests/test_propellant.py`
+  (legacy 탭이 `burn_rate_m_per_s`와 1e-12 일치, c*≈891.24, 탭 경계/범위 밖 fallback, 음수 n 탭 sanity). Gate: headless.
+- **1.2 (M)** 3D 스택에 `propellant=` 스레딩 (`SimulationState`/`run_simulation`; 레거시 kwargs 우선 유지,
+  매크로 스텝마다 현재 pc로 탭 갱신). **수용 기준: 0.3 골든과 비트 동일.** Gate: headless.
+- **1.3 (S, 물리 변경)** `erosive_enabled=False` 기본 (OFF 시 균일 r(Pc), g=0, p=pc). ON은 골든 비트 동일.
+  **예상 편차: 기준 BATES 플래토 Pc·추력 감소 1–5% (실측하여 커밋 메시지+상태표 기록)**, OFF 골든 재생성
+  (ON 골든도 보존). **Gate: USER** (수치 승인).
+- **1.4 (S)** 현행 5탭 GUI에 최소 노출: 추진제 콤보(기본 "Nakka - KNSB") + "Erosive (experimental)" 체크박스;
+  `get_config()`에 `propellant`/`erosive_enabled` 키 추가(키 추가만, 개명 금지), `_watch` 등록.
+  편차: 기본 추진제 전환분(실측 기록; legacy+erosive ON 선택 시 기존 결과 재현). **Gate: USER**.
+
+### Phase 2 — 모터 문서 & 파일 I/O
+- **2.1 (M)** `motor.py` + `alerts.py` + `fileio/rsim.py` 왕복 + 테스트/샘플. Gate: headless.
+- **2.2 (M)** `fileio/ric.py` import/export + 왕복 테스트(YAML 정규화 동등성). 실제 openMotor 파일 최종 검증은 Phase 3. Gate: headless.
+
+### Phase 3 — openMotor 비교 하니스 (0D 엔진보다 먼저: 골든이 TDD를 견인)
+- **3.1 (L)** `tools/openmotor_compare/`: `clone.ps1`(staging 클론, 커밋 해시 `PINNED_COMMIT.txt` 핀),
+  `setup_venv.ps1`(**py3.12 우선** — scikit-fmm py3.14 휠 불확실; motorlib은 Qt-free import 확인),
+  `gen_golden.py`(참조 모터 10종 → `tests/golden/openmotor/*.csv` + manifest.json).
+  `.gitignore`에 클론+venv-om 추가. **참조 모터 10종**: BATES 단일 / BATES 3단 스택 / BATES inhibited Both /
+  6포인트 star / finocyl / moon / rod&tube / C-slot / end burner / KNDX 탭 경계 통과 BATES.
+  동시에 `docs/openmotor_notes.md` 작성: 이그나이터·첫/끝 샘플 의미론, 탭 선택 압력, per-grain massFlux 정의,
+  endburner 최전방 규칙, 정확한 속성명(→ ric.py 매핑 수정), EndBurner/Conical 공식, 20종 추진제 값 전체 추출
+  (→ propellant.py 라이브러리 보강 커밋). Gate: headless.
+
+### Phase 4 — 0D 엔진
+- **4.1 (L)** `regression2d.py` + `grain_shapes.EndBurnerGrainParams`(0D 전용):
+  $A_b(w)=P_{core}(w)\max(L-e\,w,0)+e\,A_{face}(w)$, $e\in\{0,1,2\}$ (inhibitedEnds), dV/dw=−Ab 일관성.
+  해석식 서브클래스(BATES/EndBurner/Conical). 테스트: 맵 vs 해석 BATES Ab 0.5% 이내, star 맵 Ab(0) vs 3D 측정 2% 이내. Gate: headless.
+- **4.2 (L)** `sim0d.py` quasi-steady (D2 의미론) + CLI 서브커맨드(`sim0d <file> -o out.csv`) + BATES 패리티.
+  추력은 `ballistics._update_thrust`의 손실 체인을 `nozzle.adjusted_cf(...)` 공용 함수로 추출해 **양쪽이 공유**
+  (ballistics 쪽 비트 동일 확인). 노즐 침식 $dD/dt=2(e_c P_c - s_c/P_c)$ 지원. 설계 검사(alerts) 사전/사후 실행.
+  채널: time,kn,pressure,force,mass_i,massFlow,massFlux_i,web_i,regression_i,exitPressure,dThroat.
+  패리티(공통 시간축 리샘플): BATES 계열 |Pc| 최대 0.5%, 총역적 0.5%, 연소시간 1 스텝 이내. Gate: headless.
+- **4.3 (M)** multi-grain 패리티 전체 10종 + per-grain massFlux 체인(상류 누적/포트 면적).
+  허용오차(맵 형상): Pc RMS 2%, 피크 2%, 역적 1.5%, 연소시간 3%. 실측치를 `docs/parity_report.md`에 기록. Gate: headless.
+- **4.4 (M)** 0D transient-ODE 변형(`engine="0d_ode"`): 기존 ODE 재사용, igniter 소스항+시드압, 고정 dt, blowdown.
+  테스트: 기준 BATES 플래토 QS 대비 ≤1%. Gate: headless → **Phase 4 종료 시 USER 게이트 (parity_report 승인)**.
+
+### Phase 5 — GUI 개편 (openMotor식 단일 창)
+- **5.1 (M)** 기존 GUI 위에 문서 컨트롤러+메뉴바 먼저: `gui/document.py`, File(New/Open/Save/SaveAs/Import·Export .ric),
+  `param_panel`에 `to_motor_config()/apply_motor_config()` 어댑터. 탭 유지. **Gate: USER** (열기/저장 동작).
+- **5.2 (L)** 단일 창 전환: `main_window.py` 재작성, `motor_panel/grain_forms/editor_dialogs` 신설,
+  `sim_worker.run_0d`(워커 스레드 전체 실행, progress/sim0d_done 시그널; 기존 3D 경로·payload 키 불변).
+  우측: Results/Statistics/3D View(체크박스 최초 활성 시 **lazy 생성** — 0D 사용자는 VTK 미기동, offscreen 테스트 가능).
+  3D 체크 시 그레인 1개 제한(Phase 7까지, 알림 표시). 물리 무변경.
+  검증: offscreen 스모크(3D 탭 제외) + 네이티브 무이벤트루프 스크립트(`tools/gui_smoke_native.py`). **Gate: USER (대형)**.
+- **5.3 (M)** 결과 영역: 서브플롯별 채널 콤보(2×2 유지), 타임 슬라이더(0D: 샘플 인덱스+그레인 이미지+커서선;
+  3D: viz 재생 프레임), `grain_image_panel.py`(그레인별 후퇴 맵 imshow + 슬라이더 web contour). **Gate: USER**.
+- **5.4 (M)** 추진제 편집기(내장 읽기전용 + 사용자 추진제 영속, 탭 테이블 + r(P) 미리보기 그래프) +
+  `units.py`/`preferences_dialog.py`(Pa/MPa/psi, N/lbf, kg/g/lb, m/mm/in). **Gate: USER**.
+- **5.5 (M)** Undo/Redo(Edit 메뉴), Help→Theory 다이얼로그(theory_panel 임베드)+About(openMotor 크레딧),
+  `fileio/csv_export.py`(채널+그레인 셀렉터; stats_panel.write_csv 헤드리스 호출 보존) + `fileio/eng.py`
+  (RASP 헤더+추력쌍 ≤32점 데시메이션+역적 등급 문자). `.bsx`는 선택적 후속 S 커밋(드롭 가능, D6). **Gate: USER**.
+
+### Phase 6 — 확장 기능 (각 스텝 독립 드롭 가능)
+- **6.1 (M)** 실측 오버레이+특성화: `fileio/testdata.py`(CSV+열 매핑+리샘플), `ext/characterize.py`,
+  Results 오버레이(점선)+"Characterize..." 다이얼로그.
+  피팅: (다중시험) $\bar r = W_{tot}/t_b$, $\bar P$ 쌍들의 log-log 최소제곱; (단일시험) 측정 Pc(t)와 Ab(w)로
+  $r(t)=C_d P_c A_t/(\eta \rho_p c^* A_b)$ 적분→(Pc,r) 샘플 회귀; $\eta_{c^*}=(A_t\int P_c dt/m_p)/c^*_{ideal}$.
+  "추진제 탭에 기록" 버튼. **Gate: USER**.
+- **6.2 (M)** `ext/twophase.py` + σp: Nakka th_2phf 수식 전사(응축상 분율 ψ, $R'=(1-\psi)R$,
+  $\gamma'=\frac{(1-\psi)C_p+\psi C_s}{(1-\psi)C_v+\psi C_s}$ → c*/Cf/Isp 보정), $r=a e^{\sigma_p(T_g-T_{ref})}P^n$.
+  ψ=0, σp=0 기본 → **비트 동일 테스트 필수**. KNSB ψ≈0.44 시 c*/Isp −5~−10% 수준(실측 기록). **Gate: USER**.
+- **6.3 (M)** `ext/hardware.py`: 재료 표(6061-T6 σ_y=276 MPa 등, 출처 docstring), MEOP=max(Pc)·(1+margin),
+  $t_{min}=\mathrm{MEOP}\cdot SF\cdot r_i/\sigma_y$ (t/D>0.1 경고), 라이너/캐스팅 튜브 → 유효 그레인 OD 반영은
+  **명시적 "apply to grains" 액션**(무단 변경 금지), 관성 질량 추정 → stats/알림 연동. **Gate: USER**.
+- **6.4a (S, 타임박스 1세션)** RocketCEA 스파이크: test1 venv(py3.14, 실패 예상) + tools venv(py3.12).
+  결과를 `docs/thermochem_feasibility.md`에 기록. 제품 코드 없음. Gate: headless.
+- **6.4b (M)** `ext/thermochem.py` + `data/thermochem/*.json` (Pc별 T0/M/γ 테이블 — 6.4a 성공 시 CEA 생성,
+  실패 시 Nakka/ProPEP 공표값), 추진제 편집기 "Generate tabs from thermochem" 버튼(k,t,m 갱신; a,n은 경험값 유지).
+  편차: 사용자 명시 액션 시에만. **Gate: USER**.
+
+### Phase 7 — 3D 다중 그레인
+- **7.1 (L, 무편차 리팩토링)** `ballistics.py`에서 `ChamberModel`(ODE·blowdown)과 `GrainState3D`(φ·측정·슬리버)
+  추출; `SimulationState`는 조합 래퍼로 공개 속성 표면 유지(sim_worker가 읽는 `.pc/.thrust/.ab/.phi/...`).
+  **수용 기준: 골든(ON/OFF 변형) 비트 동일.** Gate: headless.
+- **7.2 (L)** `motor3d.py` MotorSim3D: 그레인별 그리드(OD/길이에 맞춤), per-step 그레인별 측정→level-set 전진→
+  $\dot m_{gen}=\sum$, $A_b=\sum$, $V_c=\sum V_{free,i}+\sum V_{gap}+vc_{extra}$ → 공유 ChamberModel → 추력.
+  총 복셀은 D11 정책(경고+동의, 하드 캡 없음). 점화: 다중 그레인 기본 full_core, partial은 그레인별 화염 도달
+  시간 오프셋(축거리/v_flame). GUI 단일 그레인 제한 해제.
+  검증: 동일 BATES 2개 → Ab≈단일×2 (1% 이내), 플래토 Pc vs 0D-ODE 2그레인 5% 이내. **Gate: USER**.
+- **7.3 (M, 플래그 게이트)** `quasi1d.py`에 `g_inlet=0.0` 파라미터(유일 허용 변경) → 그레인 k+1 입구 유량 체인
+  (erosive.enabled 시만). OFF 비트 동일 테스트. Gate: headless.
+- **7.4 (M)** 다중 그레인 3D 시각화: viz_panel이 (grid, phi, z_offset) 리스트 수용, 축방향 배치 렌더,
+  payload에 `phis` 키 추가(기존 `phi` 키 보존). **Gate: USER (네이티브)**.
+
+### Phase 8 — 패키징
+- **8.1 (L)** `packaging/rocket_sim.spec` + `build.ps1` + `rthook_env.py`: onedir, console=False, name RocketSim.
+  핵심: `collect_all('vtkmodules','pyvista')`, skimage lazy_loader hiddenimports, matplotlib qtagg 백엔드,
+  numba/llvmlite(hooks-contrib) + `NUMBA_CACHE_DIR=%LOCALAPPDATA%\rocket_sim\numba_cache`(런타임 훅; 최초 기동
+  JIT 비용 → 스플래시/상태 표시), `QT_API=pyside6` + `excludes=[PyQt5,PyQt6,tkinter]`, tests/골든/tools 제외.
+  **py3.14 리스크**: PyInstaller 미지원 시 py3.12/3.13 전용 빌드 venv(모든 의존성 지원 확인) — 시도 후
+  packaging/README.md에 기록. 검증: `--selftest` CLI 플래그(1초 0D 실행 후 exit 0)로 스크립트化 스모크 +
+  수동 GUI(3D 1회, 애니메이션 export 1회). **Gate: USER (exe 직접 실행)**.
+- **8.2 (S)** 아이콘/버전 리소스/README/CLAUDE.md 전체 최종화, 전체 테스트+패리티+골든 스위프,
+  MASTER_PLAN 상태 완료 표기. **Gate: USER 최종 인수**.
+
+---
+
+## 6. 테스트·회귀 전략 요약
+1. 기존 55 테스트 전 커밋 그린.
+2. `test_3d_regression.py` 골든 비트 동일(rtol 1e-12); 재생성은 물리 변경 스텝(1.3, 1.4)만, 정량 근거 필수
+   (7.1은 재생성 **금지** — 비트 동일이 수용 기준).
+3. `test_openmotor_parity.py`: 골든 10종, 해석 형상 0.5%/맵 형상 2% 급 허용오차(§5 Phase 4).
+   openMotor 미설치 환경에서도 실행 가능(골든 커밋됨).
+4. 교차 검증: 0D-ODE 플래토 vs 0D-QS ≤1%; 3D 다중 vs 0D-ODE ≤5%.
+5. GUI: 비-VTK 위젯 offscreen 스모크; VTK 창은 네이티브 무이벤트루프 스크립트.
+6. 확장 기능 OFF 기본값 비트 동일성 테스트(ψ=0, σp=0, erosive off).
+
+## 7. 리스크 레지스터
+| 리스크 | 완화 |
+|---|---|
+| RocketCEA on Windows/py3.14 (설치 실패 확실시) | D7 테이블 기반; 6.4a 스파이크는 py3.12; KNSB/KNDX/KNSU 테이블은 무조건 동봉 |
+| PyInstaller + VTK/pyvista/numba on py3.14 | collect_all + 런타임 훅; 실패 시 py3.12/3.13 빌드 venv; --selftest 스모크 |
+| scikit-fmm 등 openMotor 의존성 최신 파이썬 | 하니스 venv py3.12; 골든 커밋으로 재생성 시에만 필요 |
+| 3D 다중 그레인 메모리 | 그레인별 그리드 + D11 경고·동의(하드 캡 없음) + 스택용 거친 복셀 기본값 |
+| .ric 속성명 드리프트 | `_ric_raw` passthrough + Phase 3에서 핀 클론 기준 전사 후 매핑 확정 |
+| GPLv3 | D8: 블랙박스 하니스, 코드 복사 금지, 데이터 값만, README 크레딧 |
+| erosive OFF 기본 전환의 결과 변화 | 1.3에서 정량화+USER 게이트; legacy+ON 조합으로 종전 재현 보장 |
+| GUI 재작성 회귀 | 5.1/5.2 분할; payload 키 append-only; 스레딩 re-arm 패턴 원형 보존 |
+
+## 8. 실행 세션 공통 규칙 (binding)
+- 1 Step = 1 커밋, 파일 경로 명시 스테이징(절대 `git add test1/` 통짜 금지 — venv gitignore 공백).
+- git: `C:\Users\livde\AppData\Local\GitHubDesktop\app-3.6.2\resources\app\git\cmd\git.exe`.
+- PowerShell 5.1: `&&` 금지; 멀티라인 커밋 메시지는 `@'...'@` here-string(닫는 `'@` 0열), 내부 큰따옴표 금지.
+- 레거시 `d:\vibecoding\src\rocket_sim\` 및 `levelset.py` numba 커널 불가침;
+  `geometry.py` marching-cubes 파이프라인·`quasi1d.py` 내부는 파라미터 pass-through만(7.3 `g_inlet`이 유일 예외).
+- 물리 변경 스텝은 코딩 전 예상 편차를 수치로 선언, 커밋 메시지에 실측 기재.
+- 매 USER 게이트에서 MASTER_PLAN.md 상태표 + 메모리 갱신. Level Set 부호 규약: φ>0 = 고체.
+- 환경: venv = **Python 3.14.6** (`test1\venv\Scripts\python.exe`), PYTHONPATH=`test1\src`,
+  offscreen에서 VTK 크래시(GUI 스모크는 네이티브 무이벤트루프), NumPy 2.x(`np.trapezoid`).
