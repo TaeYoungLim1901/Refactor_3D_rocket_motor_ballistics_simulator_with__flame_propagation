@@ -52,6 +52,11 @@ CASES = {
     # GUI default igniter: 3 g burning over 0.3 s.
     "baseline_3d_bates_igniter": dict(_BATES, igniter_mass=3.0e-3,
                                       igniter_burn_time=0.3),
+    # Erosive burning is off by default (its Lenoir-Robillard coefficients are
+    # uncalibrated); this case is the only thing locking that code path.
+    "baseline_3d_bates_erosive": dict(_BATES, igniter_mass=3.0e-3,
+                                      igniter_burn_time=0.3,
+                                      erosive_enabled=True),
 }
 
 

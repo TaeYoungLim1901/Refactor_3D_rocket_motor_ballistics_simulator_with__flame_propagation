@@ -96,6 +96,14 @@ Known cosmetic issue (pre-existing, untouched): `stats_panel`'s `kn_init` is
   ignition.py — new port shapes must go through it (or generalize ignition).
 - Fillets do NOT necessarily shrink Ab0 (+3% for the reference star); the
   physical check is early progressivity (dAb/dt) softening.
+- Erosive burning is OPT-IN (`SimulationState(erosive_enabled=True)`), default
+  off: Lenoir-Robillard's alpha/beta are uncalibrated placeholders and
+  openMotor models no erosive burning. ON raises peak Pc +7.1% and shortens
+  the burn −13.4% (impulse +1.6%, since the same propellant burns). OFF also
+  drops the quasi-1D axial pressure profile — defensible, that gradient never
+  exceeds 0.015 MPa against an 8 MPa plateau and is worth 0.03% of impulse.
+  `tests/golden/baseline_3d_bates_erosive.csv` is the only thing locking the
+  quasi1d path; keep it.
 - Igniter model: constant-rate mass source m_ig/t_ig while t < t_ig, added
   ONLY to the ODE generation term (`m_gen_ode`); `self.m_gen` stays
   grain-only. igniter_mass=0 is arithmetically identical to no igniter.

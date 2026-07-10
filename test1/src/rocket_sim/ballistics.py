@@ -25,7 +25,7 @@ from scipy.integrate import solve_ivp
 from scipy.ndimage import label
 
 from rocket_sim import geometry, grain_shapes, ignition, levelset, nozzle, quasi1d
-from rocket_sim.burn_rate import burn_rate_coefficient_si
+from rocket_sim.burn_rate import burn_rate_coefficient_si, saint_robert_si
 from rocket_sim.constants import (
     GAMMA, IGNITION_PC, KNSB_A_MM_S_MPA, KNSB_CSTAR, KNSB_CSTAR_EFF, KNSB_N,
     KNSB_RHO_P, P_AMBIENT, R_GAS, T0_CHAMBER, V_FLAME_SPREAD,
@@ -238,11 +238,21 @@ class SimulationState:
     def __init__(self, shape, params, grid, ignition_height_pct, At, epsilon,
                  mode="dynamic", p_amb=P_AMBIENT, gamma=None, rho_p=None,
                  cstar_eff=None, r_gas=None, t0=None, propellant=None,
+                 erosive_enabled=False,
                  ignition_pc=IGNITION_PC, v_flame=V_FLAME_SPREAD,
                  ignition_mode="partial", vc_extra=0.0, cd=1.0,
                  nozzle_eff=1.0, div_angle_deg=0.0, throat_length=0.0,
                  igniter_mass=0.0, igniter_burn_time=0.3):
-        """propellant: a propellant.Propellant. Defaults to KNSB (legacy),
+        """erosive_enabled: add the quasi-1D Lenoir-Robillard erosive-burning
+        augmentation (quasi1d.py). OFF by default because its alpha and beta
+        are uncalibrated placeholders -- no published fit for KNSB was found --
+        and openMotor models no erosive burning at all. Turning it on raises
+        peak Pc by 7% and shortens the burn by 13% on the reference BATES.
+        With it off, r is uniform, r(Pc): the quasi-1D axial pressure gradient
+        it also carries is worth 0.02 MPa out of 8 (0.25%), so dropping it
+        changes total impulse by 0.03%.
+
+        propellant: a propellant.Propellant. Defaults to KNSB (legacy),
         whose single tab reproduces this project's original constants exactly.
         Its pressure-selected tab supplies rho_p, a, n, gamma, R and T0 each
         macro step; passing any of rho_p/gamma/r_gas/t0 explicitly pins that
@@ -271,6 +281,7 @@ class SimulationState:
         self.p_amb = p_amb
         self.propellant = (propellant if propellant is not None
                            else get_propellant(LEGACY_KNSB_NAME))
+        self.erosive_enabled = erosive_enabled
         # Explicit scalars pin a quantity against the tab (None = follow it).
         self._overrides = {"gamma": gamma, "r_gas": r_gas, "t0": t0}
         self.rho_p = rho_p if rho_p is not None else self.propellant.density
@@ -569,8 +580,10 @@ class SimulationState:
         removed_mass = self.rho_p * float(np.count_nonzero(remove_mask)) * self.grid.voxel_volume
 
         # Force the sliver topology to the gas side, then reinitialise so phi
-        # is a valid signed-distance field again (magnitude here is irrelevant
-        # -- reinitialize() rebuilds distances purely from the sign pattern).
+        # is a valid signed-distance field again. A sliver is by definition an
+        # isolated body surrounded by gas, so driving its cells one cell
+        # negative creates no new interface for the (now sub-cell accurate)
+        # reinitialize() to place.
         min_cell = min(self.grid.dx, self.grid.dy, self.grid.dz)
         self.phi[remove_mask] = -min_cell
         self.phi = levelset.reinitialize(self.phi, self.grid.dx, self.grid.dy, self.grid.dz)
@@ -623,10 +636,16 @@ class SimulationState:
             self._burned_out = True
             return self._blowdown_step(dt_macro)
 
-        area_profile = geometry.compute_port_area_profile(self.phi, self.grid.dx, self.grid.dy)
-        r_profile, g_profile, p_profile = quasi1d.compute_local_burn_rate_profile(
-            pb_profile, area_profile, self.pc, self.grid.dz, rho_p=self.rho_p,
-            a_si=self.a_si, n=self.n, r_gas=self.r_gas, t0=self.t0)
+        if self.erosive_enabled:
+            area_profile = geometry.compute_port_area_profile(self.phi, self.grid.dx, self.grid.dy)
+            r_profile, g_profile, p_profile = quasi1d.compute_local_burn_rate_profile(
+                pb_profile, area_profile, self.pc, self.grid.dz, rho_p=self.rho_p,
+                a_si=self.a_si, n=self.n, r_gas=self.r_gas, t0=self.t0)
+        else:
+            # Saint-Robert at the lumped chamber pressure, everywhere.
+            r_profile = np.full(self.grid.nz, saint_robert_si(self.pc, self.a_si, self.n))
+            g_profile = np.zeros(self.grid.nz)
+            p_profile = np.full(self.grid.nz, self.pc)
 
         F_field = np.where(~combined_mask, r_profile[None, None, :], 0.0)
         self.F_field = F_field  # introspectable: the actual per-cell rate applied this step
@@ -717,7 +736,7 @@ class SimulationState:
 def run_simulation(shape, params, grid, ignition_height_pct, dt_macro, max_time,
                     At, epsilon, mode="dynamic", p_amb=P_AMBIENT, gamma=None,
                     rho_p=None, cstar_eff=None, r_gas=None,
-                    t0=None, propellant=None,
+                    t0=None, propellant=None, erosive_enabled=False,
                     ignition_pc=IGNITION_PC, v_flame=V_FLAME_SPREAD,
                     ignition_mode="partial", ab_zero_tol=1e-9, vc_extra=0.0,
                     cd=1.0, nozzle_eff=1.0, div_angle_deg=0.0, throat_length=0.0,
@@ -728,7 +747,8 @@ def run_simulation(shape, params, grid, ignition_height_pct, dt_macro, max_time,
     sim = SimulationState(shape, params, grid, ignition_height_pct, At, epsilon,
                            mode=mode, p_amb=p_amb, gamma=gamma, rho_p=rho_p,
                            cstar_eff=cstar_eff, r_gas=r_gas, t0=t0,
-                           propellant=propellant, ignition_pc=ignition_pc,
+                           propellant=propellant, erosive_enabled=erosive_enabled,
+                           ignition_pc=ignition_pc,
                            v_flame=v_flame, ignition_mode=ignition_mode,
                            vc_extra=vc_extra, cd=cd, nozzle_eff=nozzle_eff,
                            div_angle_deg=div_angle_deg, throat_length=throat_length,

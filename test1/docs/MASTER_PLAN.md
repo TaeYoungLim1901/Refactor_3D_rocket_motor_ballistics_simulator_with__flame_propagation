@@ -17,7 +17,7 @@
 | **1.5** | **질량보존 결함 수정 (서브셀 재초기화)** | **L** | **USER** | ✅ 1.21→1.11 | (this) |
 | **1.6** | **체적 기반 m_gen** | **M** | **USER** | ✅ 1.11→0.983 | 9d9bf58 |
 | **1.7** | **inhibited mask를 OD로 (동결 추진제 제거)** | **S** | **USER** | ✅ 역적 수렴 | (this) |
-| 1.3 | erosive_enabled 기본 OFF (물리 변경) | S | USER | ⬜ | |
+| 1.3 | erosive_enabled 기본 OFF (물리 변경) | S | USER | ✅ | (this) |
 | 1.4 | GUI 최소 노출 (추진제 콤보 + erosive 체크) | S | USER | ⬜ | |
 | 2.1 | motor.py + alerts.py + fileio/rsim.py | M | headless | ⬜ | |
 | 2.2 | fileio/ric.py (.ric 왕복) | M | headless | ⬜ | |
@@ -285,9 +285,17 @@ Nakka - KNSB 5탭 (SI; k=1.1361, t=1520, m=39.9 공통):
   **⚠ 오차 상쇄 주의**: 유령 Ab 질량(+22%)과 동결 추진제(−15%)가 서로 가려주고 있었다. 하나만 고치면 결과가
   오히려 나빠 보인다. 셋 중 하나라도 손대면 `mass_balance_ratio`, `mass_consumed/m_prop`(>0.95),
   Isp vs `c*·Cf/g0`를 **함께** 재확인할 것.
-- **1.3 (S, 물리 변경)** `erosive_enabled=False` 기본 (OFF 시 균일 r(Pc), g=0, p=pc). ON은 골든 비트 동일.
-  **예상 편차: 기준 BATES 플래토 Pc·추력 감소 1–5% (실측하여 커밋 메시지+상태표 기록)**, OFF 골든 재생성
-  (ON 골든도 보존). **Gate: USER** (수치 승인).
+- **1.3 (S, 완료, 물리 변경)** `erosive_enabled=False` 기본 (OFF 시 균일 r(Pc), g=0, p=pc).
+  수용 기준 충족: `erosive_enabled=True`가 직전 커밋 골든과 **비트 동일**.
+  **실측 편차** (기준 BATES + igniter, ON→OFF): peak Pc **−7.11%**, peak F **−7.41%**,
+  연소시간 **+13.36%**, 총역적 **+1.58%** (같은 추진제·같은 Isp이므로 역적은 거의 불변 — 물리적으로 타당).
+  계획서의 애초 추정 "1–5% 감소"는 과소평가였음.
+  **판단 근거**: (a) LR의 α=1e-5, β=1.0은 constants.py 스스로 "미보정 placeholder"라 명시,
+  KNSB용 공표 fit 없음(Insufficient Evidence). (b) openMotor는 침식 연소 모델이 아예 없음.
+  (c) OFF가 함께 버리는 quasi-1D 축방향 압력 구배는 **절대값 최대 0.015 MPa**(플래토 8 MPa 대비)이고,
+  α=0만 두고 구배를 남긴 경우와 균일 r(Pc)의 총역적 차이는 **0.03%** — 즉 quasi-1D 기구의 유일한 실질 효과는 LR 항.
+  골든 3종: `baseline_3d_bates`(OFF), `..._igniter`(OFF), **`..._erosive`(ON — quasi1d 경로를 잠그는 유일한 테스트)**.
+  GUI 노출은 1.4. **Gate: USER**.
 - **1.4 (S)** 현행 5탭 GUI에 최소 노출: 추진제 콤보(기본 "Nakka - KNSB") + "Erosive (experimental)" 체크박스;
   `get_config()`에 `propellant`/`erosive_enabled` 키 추가(키 추가만, 개명 금지), `_watch` 등록.
   편차: 기본 추진제 전환분(실측 기록; legacy+erosive ON 선택 시 기존 결과 재현). **Gate: USER**.
