@@ -10,7 +10,7 @@
 |---|---|---|---|---|---|
 | 0.1 | MASTER_PLAN 커밋 + CLAUDE.md 갱신 | S | headless | ✅ | 685459c |
 | 0.2 | pyyaml 설치 + requirements 핀 | S | headless | ✅ | (this) |
-| 0.3 | 3D 골든 베이스라인 자동화 | M | headless | ⬜ | |
+| 0.3 | 3D 골든 베이스라인 자동화 | M | headless | ✅ | (this) — 68행 완주 ×2, 각 ~5 s, 절단 불필요 |
 | 0.4 | 복셀 캡 → 경고+동의 정책 (D11) | S | USER | ⬜ | |
 | 1.1 | propellant.py + 내장 라이브러리 | M | headless | ⬜ | |
 | 1.2 | 3D 스택 propellant 스레딩 (비트 동일) | M | headless | ⬜ | |

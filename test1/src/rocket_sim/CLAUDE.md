@@ -87,10 +87,11 @@
   calls, ~26% faster. If you change when phi is measured/mutated relative to
   the cache set/read points, re-verify bit-identically (cached vs a subclass
   that forces `_cached_profile = None` each step).
-- Regression baseline `test1/motor_data.csv` is a Step-3-era artifact: it
-  predates the Step 5 c*/loss-chain and the igniter, so current code is NOT
-  bit-identical to it (Pc ~0.03%, thrust ~-1.4%). For bit-identical checks,
-  compare code-vs-code, not against this CSV.
+- Bit-identical regression is `tests/test_3d_regression.py` against
+  `tests/golden/baseline_3d_bates*.csv` (regenerate with
+  `tools/gen_3d_baseline.py`; cases in `tests/baseline_cases.py`).
+  The old `test1/motor_data.csv` is a superseded Step-3-era artifact
+  (predates the c*/loss chain and the igniter) — do not compare against it.
 
 ## Tests
 `test1/tests/test_star_geometry.py`, `test_new_grains.py`, `test_mask_grains.py`,

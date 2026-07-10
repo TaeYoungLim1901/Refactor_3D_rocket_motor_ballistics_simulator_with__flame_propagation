@@ -36,10 +36,14 @@ table in the same commit.
 
 ## Verification protocol
 
-- Every functional change: headless regression against
-  `test1/motor_data.csv` (BATES default case, 68 rows starting at t=0.05).
-  **The GUI history now prepends a t=0 initial sample** (69 rows) — drop
-  row 0 before comparing against that baseline.
+- Every functional change: `python -m pytest test1/tests/`. The golden
+  regression `tests/test_3d_regression.py` reruns the GUI-default BATES case
+  (igniter on and off) headlessly and compares it bit-for-bit against
+  `tests/golden/*.csv`. Regenerate those goldens **only** from a step that
+  intentionally changes physics: `python tools/gen_3d_baseline.py`.
 - Physics changes must state expected deviation up front (e.g. the Step 5
-  loss chain lowered thrust by exactly −1.37%, Pc unchanged <0.03%).
+  loss chain lowered thrust by exactly −1.37%, Pc unchanged <0.03%), and the
+  commit message must carry the measured numbers.
+- `test1/motor_data.csv` is a superseded Step-3-era GUI export kept only for
+  historical reference; do not verify against it.
 - Each step = one commit; user confirms in the GUI before the next step.
