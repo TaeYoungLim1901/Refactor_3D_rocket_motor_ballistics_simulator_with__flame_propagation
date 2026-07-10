@@ -4,7 +4,13 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: **Step 4.2** (Phase 0~3, 4.1, 3.3 완료·확인됨)
+## ▶ 다음에 할 일: **Step 4.3** (Phase 0~3, 4.1, 4.2 완료)
+
+4.3은 map 형상 4종(star / finocyl / moon / C grain)의 패리티다. **반올림 수준을 목표로 하지 말 것** —
+우리 regression map은 정확한 포트 경계에서 skfmm을 시작하고 openMotor는 불리언 픽셀 마스크에서 시작하며,
+openMotor의 `FmmGrain.faceArea`는 savgol 평활을 거친다. 허용오차(Pc RMS 2%, 피크 2%, 역적 1.5%, 연소시간 3%)는
+그 차이를 담기 위한 것이다. star는 파라미터화가 근본적으로 달라 골든과 직접 비교할 수 없다(`ric.py` 참조).
+`test1/tests/test_sim0d_parity.py`의 `_CONVERTERS`에 형상을 추가하는 것이 시작점이다.
 
 > **골든과 GUI는 서로 다른 추진제를 쓴다.** `tests/baseline_cases.py`는 `propellant=`를 넘기지 않아
 > `SimulationState`의 기본값인 **KNSB (legacy)**로 돌고, GUI 기본 콤보는 Step 1.4 이후 **Nakka - KNSB**다.
@@ -41,8 +47,8 @@ Step 3.3은 **USER 게이트 대기** (GUI 확인).
 | 3.2 | R_UNIVERSAL → 8314.462618 (물리 정정) | S | headless | ✅ | |
 | 3.3 | **3D 초기 SDF 결함 수정**: exact zero-set seed + skfmm 재거리화 | M | **USER** | ✅ 확인됨 | 5b97147 |
 | 4.1 | regression2d.py + EndBurner 파라미터 | L | headless | ✅ | |
-| 4.2 | sim0d.py quasi-steady + CLI + BATES 패리티 | L | headless | ⬜ **← 여기** | |
-| 4.3 | multi-grain 패리티 10종 + massFlux 체인 | M | headless | ⬜ | |
+| 4.2 | sim0d.py quasi-steady + CLI + BATES 패리티 | L | headless | ✅ | 78b73f5 |
+| 4.3 | multi-grain 패리티 10종 + massFlux 체인 | M | headless | ⬜ **← 여기** | |
 | 4.4 | 0D transient-ODE 변형 | M | USER(Phase말) | ⬜ | |
 | 5.1 | 문서 컨트롤러 + 메뉴바 (기존 GUI 위) | M | USER | ⬜ | |
 | 5.2 | 단일 창 전환 + run_0d 워커 경로 | L | USER | ⬜ | |
