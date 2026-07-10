@@ -34,7 +34,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("KNSB Solid Rocket Motor Internal Ballistics Simulator")
+        self.setWindowTitle("Solid Rocket Motor Internal Ballistics Simulator")
         self.resize(1400, 900)
 
         self.param_panel = ParamPanel()
@@ -136,6 +136,9 @@ class MainWindow(QMainWindow):
             "epsilon": cfg["epsilon"],
             "grain_length": p.length,
             "chamber_volume": cfg["vc_extra"] + math.pi * p.outer_radius**2 * p.length,
+            # volume loading and the ideal Cf depend on the propellant, not on
+            # the KNSB constants the stats panel used to hardcode.
+            "propellant": cfg["propellant"],
         }
 
         worker_cfg = dict(cfg)

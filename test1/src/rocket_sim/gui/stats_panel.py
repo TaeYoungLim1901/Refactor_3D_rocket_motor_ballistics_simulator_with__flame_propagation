@@ -147,6 +147,12 @@ class StatsPanel(QWidget):
             self._labels["specific_impulse"].setText("--")
             self._labels["m_prop"].setText("--")
 
+        # gamma and rho_p follow the selected propellant (its tab at the mean
+        # operating pressure); the constants are only a headless fallback.
+        propellant = meta.get("propellant")
+        gamma = propellant.get_tab(p_avg).k if propellant else GAMMA
+        rho_p = propellant.density if propellant else KNSB_RHO_P
+
         at = meta.get("at")
         if at:
             # Kn from the as-simulated ignited burn area (with partial
@@ -157,16 +163,16 @@ class StatsPanel(QWidget):
                 f"{total_impulse / (at * pc_integral):.3f}")
             epsilon = meta.get("epsilon")
             if epsilon and p_avg > P_AMBIENT:
-                pe = nozzle.exit_pressure_ratio(epsilon, GAMMA) * p_avg
+                pe = nozzle.exit_pressure_ratio(epsilon, gamma) * p_avg
                 cf_ideal = nozzle.thrust_coefficient(
-                    p_avg, pe, P_AMBIENT, epsilon, GAMMA)
+                    p_avg, pe, P_AMBIENT, epsilon, gamma)
                 self._labels["cf_ideal"].setText(f"{cf_ideal:.3f}")
             port0 = meta.get("port_area0")
             if port0 is not None:
                 self._labels["port_throat"].setText(f"{port0 / at:.2f}")
         v_ch = meta.get("chamber_volume")
         if v_ch and m_prop:
-            loading = (m_prop / KNSB_RHO_P) / v_ch * 100.0
+            loading = (m_prop / rho_p) / v_ch * 100.0
             self._labels["volume_loading"].setText(f"{loading:.1f} %")
         gl = meta.get("grain_length")
         if gl:

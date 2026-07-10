@@ -4,6 +4,10 @@ PySide6 (NOT PyQt5). Five tabs: Parameters / 3D View / Graphs / Motor
 Statistics / Theory. Worker QThread owns the simulation; GUI never touches
 numpy/VTK state directly.
 
+The stats panel's ISP row is labelled **"Delivered ISP"** and divides total
+impulse by the LOADED propellant mass — so it is sensitive to how much of the
+grain the model lets burn, not just to c* and Cf.
+
 ## Threading & stepping contract (fragile — read before touching)
 - Re-arm pattern: exactly ONE step-request chain may exist. Each
   `step_done` → `_on_step_done` schedules at most one next request
@@ -14,7 +18,16 @@ numpy/VTK state directly.
 - `step_done` payload keys: t, pc, thrust, ab, phi, active, burned_out,
   m_prop, port_area0, g_max. Add keys, never rename.
 - Dirty-flag: every new config widget MUST be registered in `ParamPanel.
-  _watch(...)` or Start won't reconfigure after the user edits it.
+  _watch(...)` or Start won't reconfigure after the user edits it. `_watch`
+  branches on widget type (QComboBox → currentIndexChanged, QCheckBox →
+  toggled, else valueChanged) — add a branch for any new widget class.
+- `get_config()` carries `propellant` (a `propellant.Propellant`) and
+  `erosive_enabled`. StatsPanel takes the propellant through `meta` and reads
+  rho_p / gamma from it; it must never fall back to the KNSB constants when a
+  propellant is present (volume loading and Cf_ideal depend on them).
+- theory_panel text is checked against the code, not decoration: it states the
+  volume-derived mass source, sub-cell reinit, and erosive-off default. If the
+  physics moves, move it too.
 - Ignition combo is never locked by shape anymore (G5 generalized flame
   spread to every shape); do not reintroduce a shape-based full-core lock.
 - Grid size is never rejected. `ParamPanel.grid_cost()` (which includes the

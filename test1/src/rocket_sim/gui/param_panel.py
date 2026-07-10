@@ -13,9 +13,9 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
-    QLabel, QMessageBox, QPushButton, QSpinBox, QStackedWidget, QVBoxLayout,
-    QWidget,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
+    QHBoxLayout, QLabel, QMessageBox, QPushButton, QSpinBox, QStackedWidget,
+    QVBoxLayout, QWidget,
 )
 
 from rocket_sim import geometry
@@ -42,6 +42,8 @@ from rocket_sim.grain_shapes import (
     validate_star_params,
     validate_xcore_params,
 )
+from rocket_sim.propellant import (
+    BUILTIN_PROPELLANTS, DEFAULT_PROPELLANT_NAME, get_propellant)
 
 # get_config() runs the matching validator after building the params
 # dataclass; a ValueError becomes a warning dialog + aborted configure.
@@ -232,6 +234,22 @@ class ParamPanel(QWidget):
         self.export_core_button.clicked.connect(self._export_core)
         grain_form.addRow(self.export_core_button)
 
+        # Propellant: a tabbed (pressure-ranged) Saint-Robert model. The
+        # built-ins carry openMotor's data verbatim; "KNSB (legacy)" is this
+        # project's original single-coefficient constants, kept so pre-refactor
+        # results stay reproducible.
+        propellant_group = QGroupBox("Propellant")
+        propellant_form = QFormLayout(propellant_group)
+        self.propellant_combo = QComboBox()
+        self.propellant_combo.addItems(sorted(BUILTIN_PROPELLANTS))
+        self.propellant_combo.setCurrentText(DEFAULT_PROPELLANT_NAME)
+        self.propellant_summary = QLabel("-")
+        self.propellant_summary.setWordWrap(True)
+        propellant_form.addRow("Propellant", self.propellant_combo)
+        propellant_form.addRow(self.propellant_summary)
+        self.propellant_combo.currentTextChanged.connect(self._update_propellant_summary)
+        self._update_propellant_summary()
+
         # Chamber envelope (Step 4): free volume beyond the grain envelope
         # slows pressurization/blowdown; must at least enclose the grain.
         chamber_group = QGroupBox("Chamber")
@@ -285,10 +303,20 @@ class ParamPanel(QWidget):
         self.grid_dims_label = QLabel("-")
         self.dt_macro = _spin(0.001, 1.0, 0.05, decimals=3)
         self.max_time = _spin(0.1, 30.0, 5.0)
+        # Lenoir-Robillard erosive burning. Off by default: its alpha/beta are
+        # uncalibrated placeholders (no published KNSB fit), and turning it on
+        # raises peak Pc ~7% and shortens the burn ~13%.
+        self.erosive_check = QCheckBox("Erosive burning (uncalibrated)")
+        self.erosive_check.setChecked(False)
+        self.erosive_check.setToolTip(
+            "Adds the quasi-1D Lenoir-Robillard erosive term. Its coefficients "
+            "are placeholders, not a KNSB calibration; openMotor models no "
+            "erosive burning. Reference BATES: peak Pc +7.1%, burn time -13.4%.")
         sim_form.addRow("Target voxel size", self.voxel_size)
         sim_form.addRow("Resulting grid", self.grid_dims_label)
         sim_form.addRow("dt macro (s)", self.dt_macro)
         sim_form.addRow("Max time (s)", self.max_time)
+        sim_form.addRow(self.erosive_check)
 
         # Live "resulting grid" read-out so the user can see the Nx*Ny*Nz the
         # chosen voxel size implies, and its memory cost, before committing to
@@ -315,6 +343,7 @@ class ParamPanel(QWidget):
         col_grain.addWidget(grain_group)
         col_grain.addStretch(1)
         col_run = QVBoxLayout()
+        col_run.addWidget(propellant_group)
         col_run.addWidget(chamber_group)
         col_run.addWidget(sim_group)
         col_run.addWidget(self.start_button)
@@ -353,7 +382,20 @@ class ParamPanel(QWidget):
             self.discharge_coeff, self.cstar_eff,
             self.voxel_size, self.dt_macro, self.max_time,
             self.chamber_inner_diameter, self.chamber_length,
+            self.propellant_combo, self.erosive_check,
         )
+
+    def _update_propellant_summary(self):
+        """Density, tab count and the pressure band the tabs actually cover --
+        outside it the burn rate is an extrapolation of the nearest fit."""
+        prop = get_propellant(self.propellant_combo.currentText())
+        lo = min(t.min_pressure for t in prop.tabs) / 1e6
+        hi = max(t.max_pressure for t in prop.tabs) / 1e6
+        tabs = "1 tab" if len(prop.tabs) == 1 else f"{len(prop.tabs)} tabs"
+        self.propellant_summary.setText(
+            f"ρ = {prop.density:.0f} kg/m³ · {tabs} · valid {lo:.2f}–{hi:.2f} MPa\n"
+            f"c*_ideal = {prop.tabs[0].c_star_ideal:.1f} m/s "
+            f"(γ = {prop.tabs[0].k}, T₀ = {prop.tabs[0].t:.0f} K)")
 
     def _update_dxf_status(self):
         """Reflect the current DXF state (name + size, or a clear message)
@@ -421,6 +463,8 @@ class ParamPanel(QWidget):
             self._config_widgets.append(w)
             if isinstance(w, QComboBox):
                 w.currentIndexChanged.connect(self._mark_modified)
+            elif isinstance(w, QCheckBox):
+                w.toggled.connect(self._mark_modified)
             else:
                 w.valueChanged.connect(self._mark_modified)
 
@@ -615,6 +659,8 @@ class ParamPanel(QWidget):
         return {
             "shape": shape,
             "params": params,
+            "propellant": get_propellant(self.propellant_combo.currentText()),
+            "erosive_enabled": self.erosive_check.isChecked(),
             "ignition_mode": self.ignition_mode_combo.currentData(),
             "ignition_height_pct": self.ignition_height_pct.value(),
             "voxel_size": self.voxel_size.value() * MM,

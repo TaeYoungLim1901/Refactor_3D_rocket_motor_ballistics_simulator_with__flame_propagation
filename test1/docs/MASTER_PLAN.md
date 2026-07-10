@@ -18,7 +18,7 @@
 | **1.6** | **체적 기반 m_gen** | **M** | **USER** | ✅ 1.11→0.983 | 9d9bf58 |
 | **1.7** | **inhibited mask를 OD로 (동결 추진제 제거)** | **S** | **USER** | ✅ 역적 수렴 | (this) |
 | 1.3 | erosive_enabled 기본 OFF (물리 변경) | S | USER | ✅ | (this) |
-| 1.4 | GUI 최소 노출 (추진제 콤보 + erosive 체크) | S | USER | ⬜ | |
+| 1.4 | GUI 최소 노출 (추진제 콤보 + erosive 체크) | S | USER | ✅ Phase 1 완료 | (this) |
 | 2.1 | motor.py + alerts.py + fileio/rsim.py | M | headless | ⬜ | |
 | 2.2 | fileio/ric.py (.ric 왕복) | M | headless | ⬜ | |
 | 3.1 | openMotor 비교 하니스 + 골든 10종 + notes | L | headless | ⬜ | |
@@ -296,9 +296,21 @@ Nakka - KNSB 5탭 (SI; k=1.1361, t=1520, m=39.9 공통):
   α=0만 두고 구배를 남긴 경우와 균일 r(Pc)의 총역적 차이는 **0.03%** — 즉 quasi-1D 기구의 유일한 실질 효과는 LR 항.
   골든 3종: `baseline_3d_bates`(OFF), `..._igniter`(OFF), **`..._erosive`(ON — quasi1d 경로를 잠그는 유일한 테스트)**.
   GUI 노출은 1.4. **Gate: USER**.
-- **1.4 (S)** 현행 5탭 GUI에 최소 노출: 추진제 콤보(기본 "Nakka - KNSB") + "Erosive (experimental)" 체크박스;
-  `get_config()`에 `propellant`/`erosive_enabled` 키 추가(키 추가만, 개명 금지), `_watch` 등록.
-  편차: 기본 추진제 전환분(실측 기록; legacy+erosive ON 선택 시 기존 결과 재현). **Gate: USER**.
+- **1.4 (S, 완료)** GUI 노출: Propellant 그룹(콤보 4종 + ρ/탭수/유효 압력대/c*_ideal 요약, 기본 "Nakka - KNSB")
+  + Simulation 그룹의 "Erosive burning (uncalibrated)" 체크박스(기본 해제).
+  `get_config()`에 `propellant`/`erosive_enabled` 키 **추가**(개명 없음), `sim_worker` 전달.
+  `_watch`가 QCheckBox(`toggled`)를 처리하도록 확장 — 기존엔 `valueChanged`만 가정해 체크박스가 조용히 무시됐을 것.
+  **stats_panel 수정**: `KNSB_RHO_P`/`GAMMA` 상수 하드코딩 → `meta["propellant"]`에서 취득
+  (volume loading, cf_ideal이 추진제에 따라 달라짐). theory_panel 수식을 코드와 일치시킴
+  (체적 기반 m_gen, 서브셀 재초기화, erosive 선택적, 탭형 추진제). 창 제목에서 "KNSB" 제거.
+  **실측 편차** (legacy → Nakka KNSB, η=0.976 유지): peak Pc **+0.44%**, peak F +0.28%,
+  총역적 **−5.70%**, 연소시간 −5.46% (대부분 밀도 1841→1750, −4.9%).
+  η_c*는 어떤 추진제 테이블을 쓰든 존재하는 실제 손실이므로 0.976 기본 유지(openMotor의 η=1은 모델의 공백).
+  Phase 4의 openMotor 패리티 모드는 문서의 `losses.cstarEff`=1.0을 사용. **Gate: USER**.
+
+**Phase 1 물리 수정 누적** (원본 → 현재, 기준 BATES + igniter, 1 mm):
+peak Pc 8.255 → 8.140 MPa, 총역적 663.3 → 582.7 N·s (−12.1%), Delivered ISP 147.7 → 136.5 s,
+mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 → ±2%.
 
 ### Phase 2 — 모터 문서 & 파일 I/O
 - **2.1 (M)** `motor.py` + `alerts.py` + `fileio/rsim.py` 왕복 + 테스트/샘플. Gate: headless.
