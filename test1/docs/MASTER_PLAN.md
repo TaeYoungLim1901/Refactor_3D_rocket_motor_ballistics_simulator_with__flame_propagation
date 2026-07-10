@@ -4,16 +4,15 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: **Step 3.1** (Phase 0/1/2 완료·사용자 확인됨)
+## ▶ 다음에 할 일: **Step 3.2** (Phase 0/1/2 및 3.1 완료)
 
-Phase 3.1은 §5의 해당 항목을 그대로 실행하되, 앞선 스텝에서 **이월된 세 가지**를 반드시 함께 처리한다:
-1. **MIT/RCS 추진제 16종**을 핀 클론의 `uilib/defaults.py`에서 **디스크로 직접 읽어** `propellant.py`에 전사
-   (웹 조사 2회가 밀도·T₀에서 불일치해 1.1에서 보류. Nakka 3종은 2회 일치하여 이미 반영됨).
-2. `motor.SimSettings.max_mass_flux`(현재 1406.5) 등 **config 기본값을 소스에서 확정** (조사 불일치: 1408.7).
-3. `fileio/ric.py`의 **속성명 매핑을 클론 소스로 재검증** (`_PROPERTY_MAPS`, `GRAIN_TYPE_NAMES`).
-   `docs/openmotor_notes.md`에 근거를 남기고, 틀린 이름은 같은 커밋에서 고칠 것.
+Step 3.1이 핀 클론에서 확정한 사실 때문에 **작은 물리 정정 커밋**이 하나 필요하다:
+`motorlib/constants.py`의 `gasConstant`는 **8314.462618**(CODATA)이지 8314.0이 아니다.
+§4가 "openMotor는 절단값을 쓰므로 우리도 8314.0"이라 단정한 것은 **사실과 반대**였고,
+"openMotor와 일치"라는 원래 의도를 지키려면 `propellant.R_UNIVERSAL`을 고쳐야 한다.
+근거·수치는 `docs/openmotor_notes.md` §1. 3D 골든 3종 재생성이 따른다 (peak Pc **+0.0030%**).
 
-현재 상태: 테스트 **141개 통과**, `test1/` 작업 트리 클린, 골든 3종(`baseline_3d_bates{,_igniter,_erosive}.csv`).
+현재 상태: 테스트 **177개 통과**, 3D 골든 3종(비트 동일 유지) + openMotor 골든 10종.
 
 ## 상태 체크리스트
 
@@ -32,7 +31,8 @@ Phase 3.1은 §5의 해당 항목을 그대로 실행하되, 앞선 스텝에서
 | 1.4 | GUI 최소 노출 (추진제 콤보 + erosive 체크) | S | USER | ✅ Phase 1 완료 | ac8834c |
 | 2.1 | motor.py + alerts.py + fileio/rsim.py | M | headless | ✅ | cfbadd0 |
 | 2.2 | fileio/ric.py (.ric 왕복) | M | headless | ✅ | cfbadd0 |
-| 3.1 | openMotor 비교 하니스 + 골든 10종 + notes | L | headless | ⬜ **← 여기** | |
+| 3.1 | openMotor 비교 하니스 + 골든 10종 + notes | L | headless | ✅ | |
+| 3.2 | R_UNIVERSAL → 8314.462618 (물리 정정) | S | headless | ⬜ **← 여기** | |
 | 4.1 | regression2d.py + EndBurner 파라미터 | L | headless | ⬜ | |
 | 4.2 | sim0d.py quasi-steady + CLI + BATES 패리티 | L | headless | ⬜ | |
 | 4.3 | multi-grain 패리티 10종 + massFlux 체인 | M | headless | ⬜ | |
@@ -111,7 +111,7 @@ erosive 기본 OFF, motorlib 헤드리스 배치 비교 하니스 구축.
 | # | 결정 | 근거 |
 |---|---|---|
 | D1 | 0D 그레인 후퇴는 기존 `build_2d_cross_section_mask`+`sdf_from_mask_2d` 재사용한 2D EDT 맵(≈750px/직경) + BATES/EndBurner/Conical은 해석식 fast path | EDT=연속극한에서 FMM과 동일; 10개 형상+DXF 단일 경로; 목표 패리티 1–2% |
-| D2 | 0D quasi-steady 루프는 motorlib 의미론 복제: explicit Euler, 직전 스텝 압력으로 후퇴·탭 선택, web burnout 2.54e-4 m, 추력<피크 0.1% 종료. 세부 의미론은 Phase 3에서 클론 소스를 읽고 `docs/openmotor_notes.md`에 전사 후 구현 | 패리티는 공식이 아니라 이산화까지 같아야 달성 |
+| D2 | 0D quasi-steady 루프는 motorlib 의미론 복제: explicit Euler, 직전 스텝 압력으로 후퇴, **압력은 `getPressureFromKn`의 자기무모순 탭 선택**, web burnout **2.54e-5 m**, 추력<피크 0.1% 종료. 세부 의미론은 `docs/openmotor_notes.md` §3에 전사 완료(Step 3.1) | 패리티는 공식이 아니라 이산화까지 같아야 달성 |
 | D3 | 0D transient는 기존 ballistics ODE 적분 루틴 재사용, 스칼라 Ab(w), $V_{gas}=V_{ch}-\sum V_{solid,i}(w)$ | ODE 구현 단일화 |
 | D4 | 3D multi-grain = **그레인별 독립 level-set 그리드 + 공유 ChamberModel** | 메모리 비례, 기존 불변식 보존, 단일 그레인 경로 비트 동일 유지 |
 | D5 | GUI는 문서 주도(`gui/document.py`의 MotorConfig); undo/redo = 스냅샷 스택(cap 100) | 문서가 작은 dict라 스냅샷이 자명하게 정확 |
@@ -173,9 +173,14 @@ test1/packaging/{rocket_sim.spec,build.ps1,rthook_env.py}
 ## 4. 문서 스키마 (.rsim / .ric)
 
 `.rsim` = YAML, `{version:[1,0], type:motor, data:{...}, rsim:{...}}`.
-`data`는 openMotor `.ric` v0.4.0의 `data{config,grains,nozzle,propellant}`와 **동일 레이아웃**(SI, 직경 단위 m):
-- config: ambPressure 101325 / timestep 0.03 / burnoutWebThres 2.54e-4 / burnoutThrustThres 0.001 /
-  mapDim 750 / maxPressure 1.0342e7 / maxMassFlux 1406.5 / minPortThroat 2.0 / igniterPressure 1.0342e6
+`data`는 openMotor `.ric` v0.6.2의 `data{config,grains,nozzle,propellant}`와 **동일 레이아웃**(SI, 직경 단위 m).
+`.ric`의 `version`은 포맷 버전이 아니라 **앱 버전**(`uilib.fileIO.appVersion`)이다.
+- config (openMotor `MotorConfig.props` 전 11개; Step 3.1에서 클론으로 확정):
+  ambPressure 101325 / timestep 0.03 / **burnoutWebThres 0.001/39.37 = 2.54e-5** (0.001 inch — 종전 2.54e-4는 10배 오류) /
+  burnoutThrustThres 0.1 [%] / mapDim 750 / maxPressure 1500·6895 = 10342500 /
+  **maxMassFlux 2/0.001422 = 1406.4697609001405** / minPortThroat 2.0 /
+  maxMachNumber 0.7 / sepPressureRatio 0.4 / flowSeparationWarnPercent 0.05.
+  **igniterPressure는 없다** — openMotor가 0.4.0→0.5.0 마이그레이션에서 모터 config에서 삭제했다.
 - nozzle: {throat, exit, throatLength, divAngle, convAngle, efficiency, erosionCoeff, slagCoeff}
 - propellant: {name, density, tabs:[{minPressure,maxPressure,a,n,k,t,m}]}  # a: m/(s·Paⁿ), m: g/mol
 - grains: [{type: "BATES"|..., properties:{diameter, coreDiameter, length, inhibitedEnds, ...}}]
@@ -191,7 +196,9 @@ dxf→Custom Grain(폴리곤 export) 등), 반경→직경 변환, 미지 키는
 
 **핵심 클래스** (`propellant.py` / `motor.py`) — Step 1.1 구현 확정 사항:
 - `c_star_ideal(gamma, r_gas, t0)`가 `ballistics.py`에서 **propellant.py로 이동**(ballistics는 재수출).
-  openMotor의 역수 형태와 대수적으로 동일함을 테스트로 확인. `R_UNIVERSAL=8314.0` (openMotor의 절단값; CODATA 8314.462 아님 — 패리티 우선).
+  openMotor의 역수 형태와 대수적으로 동일함을 테스트로 확인.
+  ~~`R_UNIVERSAL=8314.0` (openMotor의 절단값)~~ → **틀렸다.** 핀 클론의 `motorlib/constants.py`는
+  `gasConstant = 8314.462618` (CODATA)다. Step 3.2에서 정정 (`docs/openmotor_notes.md` §1).
 - `PropellantTab(min_pressure, max_pressure, a, n, k, t, m)` → 파생 `r_gas=8314/m`, `c_star_ideal`,
   `burn_rate(p)` (ndarray 지원, 음압 클램프), `contains(p)` (openMotor의 **엄격 부등호**).
 - `Propellant(name, density, tabs)`; `get_tab(p)` = 포함 탭 또는 **최근접 탭 fallback**(경계 동점은 하위 탭),
@@ -339,20 +346,39 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   누락 속성·미지 타입·상위 버전은 모두 예외. 속성명은 Phase 3에서 핀 클론으로 재검증할 것.
 
 ### Phase 3 — openMotor 비교 하니스 (0D 엔진보다 먼저: 골든이 TDD를 견인)
-- **3.1 (L)** `tools/openmotor_compare/`: `clone.ps1`(staging 클론, 커밋 해시 `PINNED_COMMIT.txt` 핀),
-  `setup_venv.ps1`(**py3.12 우선** — scikit-fmm py3.14 휠 불확실; motorlib은 Qt-free import 확인),
-  `gen_golden.py`(참조 모터 10종 → `tests/golden/openmotor/*.csv` + manifest.json).
-  `.gitignore`에 클론+venv-om 추가. **참조 모터 10종**: BATES 단일 / BATES 3단 스택 / BATES inhibited Both /
-  6포인트 star / finocyl / moon / rod&tube / C-slot / end burner / KNDX 탭 경계 통과 BATES.
-  동시에 `docs/openmotor_notes.md` 작성: 이그나이터·첫/끝 샘플 의미론, 탭 선택 압력, per-grain massFlux 정의,
-  endburner 최전방 규칙, 정확한 속성명(→ ric.py 매핑 수정), EndBurner/Conical 공식.
-  **필수 이월 작업**: `uilib/defaults.py`를 클론 디스크에서 직접 파싱해 MIT/RCS 16종 추진제를 `propellant.py`의
-  `BUILTIN_PROPELLANTS`에 전사(웹 조사 값 불일치로 1.1에서 보류). 동시에 config 기본값(maxMassFlux 등 —
-  1406.5/1408.7 조사 불일치)도 소스에서 확정해 §4 스키마를 정정할 것.
-  `fileio/ric.py`의 `_PROPERTY_MAPS`/`GRAIN_TYPE_NAMES`도 클론 소스로 재검증(현재는 조사 기반 추정).
-  **주의**: `git clone`은 네트워크 접근이 필요하며 git은 PATH에 없다(§8의 절대경로 사용).
-  scikit-fmm은 이미 test1 venv에 있으므로(1.5), 하니스 venv는 motorlib 의존성(numpy/scipy/scikit-fmm/
-  scikit-image/pyyaml)만 필요하고 PyQt는 불필요하다(motorlib은 Qt-free — import로 확인할 것). Gate: headless.
+- **3.1 (L, 완료)** `tools/openmotor_compare/`: `clone.ps1`(staging 클론 + `PINNED_COMMIT.txt` 핀 +
+  shim 설치), `shim/_find_perimeter_cy.py`, `gen_golden.py` → `tests/golden/openmotor/*.csv` + manifest.json.
+  `.gitignore`에 클론 추가. 참조 모터 10종 완비. `docs/openmotor_notes.md` 작성.
+  MIT/RCS 추진제(**16종이 아니라 17종**; 내장 총 20종) 전사 — 클론과 마지막 비트까지 일치 확인.
+  config 기본값·`ric.py` 매핑을 소스로 확정.
+
+  **계획서에서 이탈한 두 가지** (둘 다 실측 후 결정, notes §0에 기록):
+  1. **`setup_venv.ps1`(py3.12)는 만들지 않았다.** motorlib/mathlib은 Qt-free이고 의존성
+     (numpy/scipy/scikit-fmm/scikit-image/pyyaml)이 전부 test1 venv(py3.14.6)에 이미 있다.
+     이 머신에 py3.12는 없다(3.13/3.14뿐). 별도 venv는 순수 중복.
+  2. **`mathlib._find_perimeter_cy`는 Cython 확장이고 이 머신에 MSVC toolchain이 없다.**
+     `grains/bates.py`가 최상단에서 `import mathlib`를 하므로 빌드 없이는 `import motorlib`가 실패한다
+     (계획서의 "순수 파이썬 의존성" 전제는 틀렸다). `.pyx`를 음역한 shim으로 해결.
+     shim은 skimage 위임이 **아니다** — `_get_perimeter`는 맵 중심에서 `shape/2-3` px 밖의 사각형을
+     건너뛰어 그레인 OD 마스크 경계를 둘레에서 제외하는데, 이 한 줄이 답을 4배 바꾼다.
+
+  **소스 대조로 드러난 계획서 오류 3건** (notes §1·§2·§6):
+  ① `gasConstant = 8314.462618` (8314.0 아님) → Step 3.2.
+  ② `burnoutWebThres = 0.001/39.37 = 2.54e-5` — 종전 `2.54e-4`는 **10배 오류**. `maxMassFlux = 2/0.001422`.
+     `igniterPressure`는 모터 config에서 삭제된 키. `maxMachNumber`/`sepPressureRatio`/
+     `flowSeparationWarnPercent` 누락. openMotor의 `FloatProperty`는 미설정 시 **최솟값**이 되고
+     `setProperties`는 모르는 키를 조용히 건너뛰므로 export는 완전해야 한다.
+  ③ `RIC_VERSION (0,4,0)` → **(0,6,2)**: 종전 코드는 오늘 openMotor가 쓴 파일을 "미래 버전"이라며
+     거부했다. `"C Slot"`→`"C Grain"`, `"Star"`→`"Star Grain"`. `supportDiameter`/`invertedFins`는
+     우리 형상에 없는 기능이라 export는 0.0/False를 쓰고 import는 그 외 값을 거부한다.
+
+  **골든이 이미 증명하는 것**: `tests/test_openmotor_goldens.py`가 10종 전부에서
+  `reg[k]-reg[k-1] == dt·r(P[k-1])`를 상대오차 **1e-15** 이내로 확인한다 — 탭 데이터 전사, 탭 선택
+  규칙, 직전-스텝-압력 규약을 한꺼번에 고정한다. 각 노즐 목은 피크 Pc가 추진제 탭 구간 안에 들도록
+  크기를 잡았다(그러지 않으면 골든이 최근접 탭 **외삽**을 시험하게 된다).
+- **3.2 (S, 물리 정정)** `propellant.R_UNIVERSAL`: 8314.0 → **8314.462618**.
+  실측(`bates_single` 골든의 kn→pressure 폐합): 8314.0에서 최대 상대오차 **5.851e-5**(계통),
+  8314.462618에서 **3.459e-16**(반올림 한계). 3D 골든 3종 재생성. Gate: headless.
 
 ### Phase 4 — 0D 엔진
 - **4.1 (L)** `regression2d.py` + `grain_shapes.EndBurnerGrainParams`(0D 전용):
@@ -445,6 +471,7 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
 | RocketCEA on Windows/py3.14 (설치 실패 확실시) | D7 테이블 기반; 6.4a 스파이크는 py3.12; KNSB/KNDX/KNSU 테이블은 무조건 동봉 |
 | PyInstaller + VTK/pyvista/numba on py3.14 | collect_all + 런타임 훅; 실패 시 py3.12/3.13 빌드 venv; --selftest 스모크 |
 | ~~scikit-fmm 최신 파이썬~~ | **해소**: scikit-fmm 2025.6.23이 py3.14에서 소스 빌드됨(Step 1.5에서 도입, 이제 test1 의존성) |
+| ~~openMotor 하니스 venv/빌드~~ | **해소**(3.1): 별도 venv 불필요(test1 venv로 구동). Cython 확장은 `shim/_find_perimeter_cy.py` 음역으로 우회 — MSVC 불필요 |
 | 3D 다중 그레인 메모리 | 그레인별 그리드 + D11 경고·동의(하드 캡 없음) + 스택용 거친 복셀 기본값 |
 | .ric 속성명 드리프트 | `_ric_raw` passthrough + Phase 3에서 핀 클론 기준 전사 후 매핑 확정 |
 | GPLv3 | D8: 블랙박스 하니스, 코드 복사 금지, 데이터 값만, README 크레딧 |

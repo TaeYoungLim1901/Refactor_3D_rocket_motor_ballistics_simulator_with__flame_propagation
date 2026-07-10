@@ -138,18 +138,29 @@ class NozzleSpec:
 class SimSettings:
     """openMotor's motor config block. Several of these are only read by the 0D
     engine (Phase 4); they live here so a document round-trips through .ric.
+
+    Every default is the expression openMotor's uilib/defaults.py writes, at
+    the pinned clone commit -- kept as an expression, not its decimal value, so
+    the two agree to the last bit (docs/openmotor_notes.md).
     """
     amb_pressure: float = 101325.0
     timestep: float = 0.03
-    burnout_web_thres: float = 2.54e-4      # 0.01 inch
+    burnout_web_thres: float = 0.001 / 39.37    # 0.001 INCH = 2.54e-5 m
     burnout_thrust_thres: float = 0.001     # FRACTION of peak thrust (openMotor stores %)
     map_dim: int = 750
     max_pressure: float = 1500.0 * 6895.0   # design check only, 1500 psi
-    # 2 lb/(in^2 s). Two independent reads of openMotor's defaults.py gave
-    # 1406.5 and 1408.7; pin it from the clone in Phase 3. It is a warning
-    # threshold, so the 0.2% ambiguity changes nothing today.
-    max_mass_flux: float = 1406.5
+    max_mass_flux: float = 2 / 0.001422     # 2 lb/(in^2*s) = 1406.4697609001405
     min_port_throat: float = 2.0
+    # Checked after a run, not during it. openMotor warns above max_mach_number
+    # and errors at M >= 1; flow separation is flagged when exit pressure falls
+    # below amb_pressure * sep_pressure_ratio (Summerfield) for more than
+    # flow_separation_warn_percent of the samples.
+    max_mach_number: float = 0.7
+    sep_pressure_ratio: float = 0.4
+    flow_separation_warn_percent: float = 0.05
+    # openMotor DELETED igniterPressure from its motor config in the 0.4.0 ->
+    # 0.5.0 migration; it survives only in its preferences, for migration. Ours
+    # seeds the design check below, and .ric export must not write it back.
     igniter_pressure: float = 150.0 * 6895.0    # 150 psi
 
 

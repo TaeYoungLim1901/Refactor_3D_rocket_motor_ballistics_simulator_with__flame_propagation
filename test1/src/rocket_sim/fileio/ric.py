@@ -13,11 +13,11 @@ Three shapes do not survive the trip and say so instead of guessing:
     round trip needs its `dxfUnit` handling, which Phase 3 pins from the clone.
   * anything openMotor does not have.
 
-Property names below were transcribed from openMotor's grain modules and are
-re-verified against the pinned clone in Phase 3 (docs/openmotor_notes.md); an
-unrecognized key is preserved in `MotorConfig.ric_raw` rather than dropped, so
-importing and re-exporting a file this build does not fully understand still
-returns openMotor's own data.
+Property names below were read off the pinned clone's `Grain.props` dicts, not
+guessed (docs/openmotor_notes.md records the transcript); an unrecognized key
+is preserved in `MotorConfig.ric_raw` rather than dropped, so importing and
+re-exporting a file this build does not fully understand still returns
+openMotor's own data.
 """
 
 import yaml
@@ -27,19 +27,22 @@ from rocket_sim.motor import (
     GrainSpec, MotorConfig, NozzleSpec, SimSettings, propellant_from_dict,
     propellant_to_dict)
 
-RIC_VERSION = (0, 4, 0)
+# uilib.fileIO.appVersion at the pinned commit. Files carry the app version,
+# not a format version, so this rises with openMotor releases even when the
+# layout does not change.
+RIC_VERSION = (0, 6, 2)
 
-# our shape key -> openMotor type string
+# our shape key -> openMotor `Grain.geomName`
 GRAIN_TYPE_NAMES = {
     "bates": "BATES",
     "finocyl": "Finocyl",
     "moon": "Moon Burner",
     "xcore": "X Core",
-    "cgrain": "C Slot",
+    "cgrain": "C Grain",
     "dgrain": "D Grain",
     "rodtube": "Rod and Tube",
     "conical": "Conical",
-    "star": "Star",
+    "star": "Star Grain",
     "dxf": "Custom Grain",
 }
 _TYPE_TO_SHAPE = {v: k for k, v in GRAIN_TYPE_NAMES.items()}
@@ -86,6 +89,19 @@ _PROPERTY_MAPS = {
                 "length": ("length", False)},
 }
 
+# openMotor properties that model a feature our geometry does not have. We
+# write the value that makes openMotor's grain equal ours, and refuse to import
+# anything else rather than silently simulating a different grain:
+#
+#   supportDiameter -- openMotor's rod may be a hollow tube around an inert
+#       support; RodTubeGrainParams has a solid rod.
+#   invertedFins    -- openMotor's fins may point inward from the core wall;
+#       FinocylGrainParams only grows them outward.
+_FIXED_PROPERTIES = {
+    "rodtube": {"supportDiameter": 0.0},
+    "finocyl": {"invertedFins": False},
+}
+
 _NOZZLE_MAP = {
     "throat_diameter": "throat",
     "exit_diameter": "exit",
@@ -97,6 +113,13 @@ _NOZZLE_MAP = {
     "slag_coeff": "slagCoeff",
 }
 
+# Exactly the keys of openMotor's `MotorConfig.props`, minus burnoutThrustThres
+# which needs a unit conversion and is handled separately. igniterPressure is
+# NOT here: openMotor deleted it from the motor config in 0.4.0 -> 0.5.0.
+#
+# Completeness matters on export. openMotor's FloatProperty initializes to its
+# *minimum*, and `setProperties` skips keys it does not find, so a config block
+# missing maxMachNumber hands openMotor maxMachNumber = 0, not 0.7.
 _CONFIG_MAP = {
     "amb_pressure": "ambPressure",
     "timestep": "timestep",
@@ -105,7 +128,9 @@ _CONFIG_MAP = {
     "max_pressure": "maxPressure",
     "max_mass_flux": "maxMassFlux",
     "min_port_throat": "minPortThroat",
-    "igniter_pressure": "igniterPressure",
+    "max_mach_number": "maxMachNumber",
+    "sep_pressure_ratio": "sepPressureRatio",
+    "flow_separation_warn_percent": "flowSeparationWarnPercent",
 }
 
 
@@ -127,6 +152,7 @@ def _grain_to_ric(grain, index):
     for ours, (theirs, is_diameter) in _PROPERTY_MAPS[grain.type].items():
         value = grain.properties[ours]
         properties[theirs] = value * 2.0 if is_diameter else value
+    properties.update(_FIXED_PROPERTIES.get(grain.type, {}))
     properties["inhibitedEnds"] = grain.inhibited_ends
     return {"type": GRAIN_TYPE_NAMES[grain.type], "properties": properties}, []
 
@@ -148,6 +174,12 @@ def _grain_from_ric(entry, index):
                 f"its parameters do not map onto ours (see fileio/ric.py)")
         return GrainSpec(type=shape, properties=dict(incoming[ROCKET_SIM_PROPERTIES]),
                          inhibited_ends=inhibited)
+
+    for theirs, required in _FIXED_PROPERTIES.get(shape, {}).items():
+        if theirs in incoming and incoming.pop(theirs) != required:
+            raise ValueError(
+                f"{where}: {ric_type} sets {theirs!r}, which this build's "
+                f"geometry does not model; only {required!r} can be imported")
 
     properties = {}
     for ours, (theirs, is_diameter) in _PROPERTY_MAPS[shape].items():

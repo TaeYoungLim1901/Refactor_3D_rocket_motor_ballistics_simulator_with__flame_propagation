@@ -138,12 +138,19 @@ def _nakka(name, density, ranges, k, t, m):
         PropellantTab(lo, hi, a, n, k, t, m) for lo, hi, a, n in ranges))
 
 
-# Values transcribed verbatim from openMotor's uilib/defaults.py (branch
-# staging), which is data, not code -- see MASTER_PLAN D8. The remaining
-# openMotor propellants (MIT, RCS) land in Phase 3, read straight off the
-# pinned clone: two independent web reads of the file disagreed on their
-# densities and flame temperatures, and guessed propellant data is worse than
-# absent propellant data.
+def _single(name, density, lo, hi, a, n, k, t, m):
+    """One tab spanning the whole fitted pressure range (every MIT and RCS
+    propellant openMotor ships)."""
+    return Propellant(name, density, (PropellantTab(lo, hi, a, n, k, t, m),))
+
+
+# Values transcribed verbatim from openMotor's uilib/defaults.py at the pinned
+# commit (tools/openmotor_compare/PINNED_COMMIT.txt), which is data, not code
+# -- see MASTER_PLAN D8. Read off the clone on disk rather than from the web:
+# two independent web reads disagreed on the MIT densities and flame
+# temperatures (Cherry Limeade 1670 vs 1680 kg/m^3, T0 2800 vs 3500 K), and
+# the file itself settles it -- 1670 and 2800, the values its own 0.4.0-to-
+# 0.5.0 migration writes.
 #
 # Note the middle Nakka tabs carry negative or implausibly large (a, n): they
 # are local fits to a measured plateau, meaningful ONLY inside their own
@@ -171,6 +178,54 @@ _KNSU = _nakka(
     [(0.0, 10342500.0, 0.00010073115141607291, 0.319)],
     k=1.133, t=1720.0, m=41.98)
 
+# MIT's two sugar-free formulations. Their single tab stops at 1000 psi, not at
+# the 1500 psi the RCS entries use.
+_MIT = (
+    _single("MIT - Cherry Limeade", 1670.0, 0.0, 6.895e+06,
+            3.517054143255937e-05, 0.3273, k=1.21, t=2800.0, m=23.67),
+    _single("MIT - Ocean Water", 1650.0, 0.0, 6.895e+06,
+            1.467e-05, 0.382, k=1.25, t=2600.0, m=23.67),
+)
+
+# The fifteen RCS (Rocketry Club / commercial AP composite) propellants, each a
+# single fit over 0 to 1500 psi. Their densities carry openMotor's full
+# lb/in^3-to-SI conversion residue; kept digit for digit so a .ric written by
+# either program compares equal.
+_RCS = (
+    _single("RCS - White Lightning", 1820.230130676801, 0.0, 10342500.0,
+            5.710516747228669e-06, 0.45, k=1.243, t=2339.0, m=27.125),
+    _single("RCS - Blue Thunder", 1625.0868456817973, 0.0, 10342500.0,
+            6.994600946367753e-05, 0.321, k=1.235, t=2616.5, m=22.959),
+    _single("RCS - Black Jack", 2085.95715705, 0.0, 10342500.0,
+            0.00123560472, 0.05600000, k=1.247, t=1428.99, m=30.561),
+    _single("RCS - Redline", 1729.99366130, 0.0, 10342500.0,
+            0.00002969528, 0.366, k=1.225, t=2238.589, m=26.502),
+    _single("RCS - Black Max", 2021.18619437, 0.0, 10342500.0,
+            0.00001507051, 0.398, k=1.275, t=1462.331, m=27.627),
+    _single("RCS - Warp 9", 1641.41798584, 0.0, 10342500.0,
+            0.00024721816, 0.287, k=1.229, t=2780.64, m=23.669),
+    _single("RCS - Mojave Green", 1807.77417632, 0.0, 10342500.0,
+            0.00000813177, 0.462, k=1.209, t=2913.486, m=29.784),
+    _single("RCS - Classic", 1646.95396556, 0.0, 10342500.0,
+            0.00004444896, 0.323, k=1.225, t=2887.981, m=24.145),
+    _single("RCS - Metalstorm", 1819.39973372, 0.0, 10342500.0,
+            0.00000571052, 0.45, k=1.21, t=2558.168, m=29.153),
+    _single("RCS - Metalstorm DM", 1697.88497895, 0.0, 10342500.0,
+            0.00004643358, 0.334, k=1.257, t=1895.29, m=23.262),
+    _single("RCS - Propellant X (K1103X)", 1746.60160045, 0.0, 10342500.0,
+            0.00004614321, 0.358, k=1.177, t=3442.461, m=27.704),
+    _single("RCS - Super Thunder", 1644.18597570, 0.0, 10342500.0,
+            0.00027247858, 0.277, k=1.223, t=2737.657, m=23.767),
+    _single("RCS - Slow White Lightning", 1815.80134690, 0.0, 10342500.0,
+            0.00002147703, 0.346, k=1.245, t=2364.133, m=27.022),
+    _single("RCS - New Blue Thunder", 1702.59056171, 0.0, 10342500.0,
+            0.00001470602, 0.410, k=1.203, t=3184.414, m=26.005),
+    # Same density, T0 and molar mass as Slow White Lightning -- openMotor
+    # models the two as the same chemistry with a different burn-rate fit.
+    _single("RCS - Slower White Lightning", 1815.80134690, 0.0, 10342500.0,
+            0.00007994681, 0.244, k=1.245, t=2364.133, m=27.022),
+)
+
 # This project's original hardcoded KNSB, kept so every pre-refactor result
 # stays reproducible. a is converted through the same helper the old scalar
 # path used, and the molar mass is back-derived from R_GAS = 200 J/(kg*K)
@@ -181,7 +236,10 @@ _KNSB_LEGACY = Propellant(
     (PropellantTab(0.0, 20.0e6, burn_rate_coefficient_si(KNSB_A_MM_S_MPA, KNSB_N),
                    KNSB_N, GAMMA, T0_CHAMBER, R_UNIVERSAL / R_GAS),))
 
-BUILTIN_PROPELLANTS = {p.name: p for p in (_KNSB, _KNDX, _KNSU, _KNSB_LEGACY)}
+# openMotor's twenty, plus this project's legacy preset. Keyed by name, so the
+# declaration order below is presentation-only (the GUI sorts).
+BUILTIN_PROPELLANTS = {p.name: p for p in
+                       (_KNSB, _KNDX, _KNSU) + _MIT + _RCS + (_KNSB_LEGACY,)}
 
 DEFAULT_PROPELLANT_NAME = "Nakka - KNSB"
 

@@ -7,3 +7,9 @@ __pycache__/
 *.pyc
 *.egg-info/
 .pytest_cache/
+
+# openMotor reference clone (GPLv3): a black-box comparison target driven by
+# tools/openmotor_compare/gen_golden.py, never imported by rocket_sim and never
+# vendored. clone.ps1 recreates it at PINNED_COMMIT.txt. See MASTER_PLAN D8.
+test1/tools/openmotor_compare/openMotor/
+test1/tools/openmotor_compare/venv-om/

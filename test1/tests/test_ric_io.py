@@ -1,9 +1,9 @@
 """openMotor .ric interop.
 
-The property names here are transcribed from openMotor's grain modules and are
-re-verified against the pinned clone in Phase 3. What these tests actually pin
-is the shape of the conversion: diameters vs radii, what survives a round trip,
-and that the lossy cases refuse rather than guess.
+The property names here were read off the pinned clone's `Grain.props` dicts
+(docs/openmotor_notes.md). What these tests pin is the shape of the conversion:
+diameters vs radii, what survives a round trip, and that the lossy cases refuse
+rather than guess.
 """
 
 import numpy as np
@@ -111,11 +111,51 @@ def test_a_star_grain_warns_and_still_round_trips_through_us():
 
 def test_an_openmotor_star_is_refused_rather_than_misread():
     doc = _openmotor_bates_ric()
-    doc["data"]["grains"] = [{"type": "Star",
+    doc["data"]["grains"] = [{"type": "Star Grain",
                               "properties": {"diameter": 0.06, "numPoints": 5,
                                              "pointLength": 0.01, "pointWidth": 0.005}}]
     with pytest.raises(ValueError, match="do not map onto ours"):
         ric.from_dict(doc)
+
+
+def test_a_hollow_rod_and_tube_support_is_refused():
+    """openMotor's rod may be a tube around an inert support; ours is solid."""
+    doc = _openmotor_bates_ric()
+    doc["data"]["grains"] = [{"type": "Rod and Tube",
+                              "properties": {"diameter": 0.06, "coreDiameter": 0.04,
+                                             "rodDiameter": 0.02, "supportDiameter": 0.005,
+                                             "length": 0.1, "inhibitedEnds": "Neither"}}]
+    with pytest.raises(ValueError, match="supportDiameter"):
+        ric.from_dict(doc)
+    doc["data"]["grains"][0]["properties"]["supportDiameter"] = 0.0
+    assert ric.from_dict(doc).grains[0].properties["rod_radius"] == 0.01
+
+
+def test_inverted_finocyl_fins_are_refused():
+    doc = _openmotor_bates_ric()
+    doc["data"]["grains"] = [{"type": "Finocyl",
+                              "properties": {"diameter": 0.06, "coreDiameter": 0.02,
+                                             "numFins": 4, "finWidth": 0.003,
+                                             "finLength": 0.008, "invertedFins": True,
+                                             "length": 0.1, "inhibitedEnds": "Neither"}}]
+    with pytest.raises(ValueError, match="invertedFins"):
+        ric.from_dict(doc)
+    doc["data"]["grains"][0]["properties"]["invertedFins"] = False
+    assert ric.from_dict(doc).grains[0].properties["fin_count"] == 4
+
+
+def test_export_writes_every_config_key_openmotor_reads():
+    """openMotor's FloatProperty initializes to its MINIMUM and setProperties
+    skips unknown keys, so an omitted maxMachNumber silently becomes 0, not
+    0.7. Export must therefore be complete -- and must not resurrect
+    igniterPressure, which openMotor deleted from the motor config in 0.5.0."""
+    out, _ = ric.to_dict(default_motor())
+    written = set(out["data"]["config"])
+    assert written == {
+        "ambPressure", "timestep", "burnoutWebThres", "burnoutThrustThres",
+        "mapDim", "maxPressure", "maxMassFlux", "minPortThroat",
+        "maxMachNumber", "sepPressureRatio", "flowSeparationWarnPercent"}
+    assert "igniterPressure" not in written
 
 
 def test_an_unknown_grain_type_is_refused():
@@ -134,19 +174,25 @@ def test_a_missing_property_is_refused_rather_than_defaulted():
 
 def test_unmodelled_openmotor_fields_survive_import_and_export():
     doc = _openmotor_bates_ric()
-    doc["data"]["config"]["maxMachNumber"] = 0.7      # staging-only, we ignore it
+    doc["data"]["config"]["someFutureLimit"] = 0.7
     doc["data"]["nozzle"]["someFutureKnob"] = 3
     config = ric.from_dict(doc)
     out, _ = ric.to_dict(config)
-    assert out["data"]["config"]["maxMachNumber"] == 0.7
+    assert out["data"]["config"]["someFutureLimit"] == 0.7
     assert out["data"]["nozzle"]["someFutureKnob"] == 3
 
 
 def test_a_newer_ric_version_is_refused():
     doc = _openmotor_bates_ric()
-    doc["version"] = [0, 5, 0]
+    doc["version"] = [0, 7, 0]
     with pytest.raises(ValueError, match="newer than"):
         ric.from_dict(doc)
+
+
+def test_the_version_openmotor_writes_today_is_accepted():
+    doc = _openmotor_bates_ric()
+    doc["version"] = list(ric.RIC_VERSION)
+    assert ric.from_dict(doc).grains[0].type == "bates"
 
 
 def test_yaml_round_trip_is_plain_and_reloadable(tmp_path):
@@ -157,7 +203,7 @@ def test_yaml_round_trip_is_plain_and_reloadable(tmp_path):
     assert alerts                                   # always reports the dropped rsim block
     text = path.read_text(encoding="utf-8")
     assert "!!python" not in text
-    assert yaml.safe_load(text)["version"] == [0, 4, 0]
+    assert yaml.safe_load(text)["version"] == [0, 6, 2]
     back = ric.load(path)
     assert back.propellant == motor.propellant
     assert back.grains == motor.grains

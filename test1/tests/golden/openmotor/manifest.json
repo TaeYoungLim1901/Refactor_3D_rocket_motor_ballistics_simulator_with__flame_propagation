@@ -1,0 +1,435 @@
+{
+  "openMotorCommit": "0dfb3f1dd4f843499c7f71dc85a3dfde5dd15c6a",
+  "openMotorBranch": "staging",
+  "generatedBy": "tools/openmotor_compare/gen_golden.py",
+  "mathlibShim": "shim/_find_perimeter_cy.py (transliterated .pyx; no Cython/MSVC toolchain on this machine)",
+  "python": "3.14.6",
+  "numpy": "2.4.6",
+  "scipy": "1.18.0",
+  "scikit-fmm": "2025.06.23",
+  "config": {
+    "maxPressure": 10342500,
+    "maxMassFlux": 1406.4697609001405,
+    "maxMachNumber": 0.7,
+    "minPortThroat": 2,
+    "flowSeparationWarnPercent": 0.05,
+    "burnoutWebThres": 2.5400050800101604e-05,
+    "burnoutThrustThres": 0.1,
+    "timestep": 0.03,
+    "ambPressure": 101325,
+    "mapDim": 750,
+    "sepPressureRatio": 0.4
+  },
+  "cases": {
+    "bates_single": {
+      "nozzle": {
+        "throat": 0.00618,
+        "exit": 0.015141,
+        "efficiency": 0.95,
+        "divAngle": 12.0,
+        "convAngle": 45.0,
+        "throatLength": 0.0025,
+        "slagCoeff": 0.0,
+        "erosionCoeff": 0.0
+      },
+      "propellant": "Nakka - KNSB",
+      "grains": [
+        {
+          "type": "BATES",
+          "properties": {
+            "diameter": 0.06,
+            "length": 0.1,
+            "coreDiameter": 0.02,
+            "inhibitedEnds": "Neither"
+          }
+        }
+      ],
+      "samples": 67,
+      "burnTime": 1.9800000000000015,
+      "peakPressure": 7226029.536126988,
+      "peakKn": 439.8737516345805,
+      "impulse": 570.4947720992337,
+      "designation": "570I284",
+      "propellantMass": 0.4398229715025711,
+      "tabsVisited": [
+        3,
+        4
+      ],
+      "alerts": []
+    },
+    "bates_stack3": {
+      "nozzle": {
+        "throat": 0.0107,
+        "exit": 0.026215,
+        "efficiency": 0.95,
+        "divAngle": 12.0,
+        "convAngle": 45.0,
+        "throatLength": 0.0025,
+        "slagCoeff": 0.0,
+        "erosionCoeff": 0.0
+      },
+      "propellant": "Nakka - KNSB",
+      "grains": [
+        {
+          "type": "BATES",
+          "properties": {
+            "diameter": 0.06,
+            "length": 0.1,
+            "coreDiameter": 0.02,
+            "inhibitedEnds": "Neither"
+          }
+        },
+        {
+          "type": "BATES",
+          "properties": {
+            "diameter": 0.06,
+            "length": 0.1,
+            "coreDiameter": 0.02,
+            "inhibitedEnds": "Neither"
+          }
+        },
+        {
+          "type": "BATES",
+          "properties": {
+            "diameter": 0.06,
+            "length": 0.1,
+            "coreDiameter": 0.02,
+            "inhibitedEnds": "Neither"
+          }
+        }
+      ],
+      "samples": 67,
+      "burnTime": 1.9800000000000015,
+      "peakPressure": 7231867.987203812,
+      "peakKn": 440.2081816393557,
+      "impulse": 1722.2965832728116,
+      "designation": "1722K857",
+      "propellantMass": 1.3194689145077132,
+      "tabsVisited": [
+        3,
+        4
+      ],
+      "alerts": [
+        "WARNING: Peak mass flux exceeded configured limit"
+      ]
+    },
+    "bates_inhibited_both": {
+      "nozzle": {
+        "throat": 0.00735,
+        "exit": 0.0180075,
+        "efficiency": 0.95,
+        "divAngle": 12.0,
+        "convAngle": 45.0,
+        "throatLength": 0.0025,
+        "slagCoeff": 0.0,
+        "erosionCoeff": 0.0
+      },
+      "propellant": "Nakka - KNSB",
+      "grains": [
+        {
+          "type": "BATES",
+          "properties": {
+            "diameter": 0.06,
+            "length": 0.1,
+            "coreDiameter": 0.02,
+            "inhibitedEnds": "Both"
+          }
+        }
+      ],
+      "samples": 82,
+      "burnTime": 2.429999999999999,
+      "peakPressure": 7224492.407763942,
+      "peakKn": 439.78570134267557,
+      "impulse": 543.6538635691747,
+      "designation": "544I221",
+      "propellantMass": 0.4398229715025711,
+      "tabsVisited": [
+        2,
+        3,
+        4
+      ],
+      "alerts": []
+    },
+    "rodtube": {
+      "nozzle": {
+        "throat": 0.00809,
+        "exit": 0.0198205,
+        "efficiency": 0.95,
+        "divAngle": 12.0,
+        "convAngle": 45.0,
+        "throatLength": 0.0025,
+        "slagCoeff": 0.0,
+        "erosionCoeff": 0.0
+      },
+      "propellant": "Nakka - KNSB",
+      "grains": [
+        {
+          "type": "Rod and Tube",
+          "properties": {
+            "diameter": 0.06,
+            "length": 0.1,
+            "coreDiameter": 0.04,
+            "rodDiameter": 0.02,
+            "supportDiameter": 0.0,
+            "inhibitedEnds": "Neither"
+          }
+        }
+      ],
+      "samples": 39,
+      "burnTime": 1.1400000000000008,
+      "peakPressure": 7228990.02198814,
+      "peakKn": 440.0433320447806,
+      "impulse": 412.42116931957264,
+      "designation": "412I352",
+      "propellantMass": 0.32986722862692824,
+      "tabsVisited": [
+        2,
+        3,
+        4
+      ],
+      "alerts": [
+        "WARNING: Low exit pressure, nozzle flow may separate"
+      ]
+    },
+    "endburner": {
+      "nozzle": {
+        "throat": 0.00286,
+        "exit": 0.007007,
+        "efficiency": 0.95,
+        "divAngle": 12.0,
+        "convAngle": 45.0,
+        "throatLength": 0.0025,
+        "slagCoeff": 0.0,
+        "erosionCoeff": 0.0
+      },
+      "propellant": "Nakka - KNSB",
+      "grains": [
+        {
+          "type": "End Burner",
+          "properties": {
+            "diameter": 0.06,
+            "length": 0.1
+          }
+        }
+      ],
+      "samples": 316,
+      "burnTime": 9.44999999999999,
+      "peakPressure": 7230316.642607285,
+      "peakKn": 440.1193212382023,
+      "impulse": 629.2912251532473,
+      "designation": "629I66",
+      "propellantMass": 0.4948008429403924,
+      "tabsVisited": [
+        4
+      ],
+      "alerts": []
+    },
+    "bates_kndx_tab_crossing": {
+      "nozzle": {
+        "throat": 0.00776,
+        "exit": 0.019012,
+        "efficiency": 0.95,
+        "divAngle": 12.0,
+        "convAngle": 45.0,
+        "throatLength": 0.0025,
+        "slagCoeff": 0.0,
+        "erosionCoeff": 0.0
+      },
+      "propellant": "Nakka - KNDX",
+      "grains": [
+        {
+          "type": "BATES",
+          "properties": {
+            "diameter": 0.06,
+            "length": 0.14,
+            "coreDiameter": 0.03,
+            "inhibitedEnds": "Neither"
+          }
+        }
+      ],
+      "samples": 41,
+      "burnTime": 1.2000000000000008,
+      "peakPressure": 8996908.200478587,
+      "peakKn": 439.5171094717964,
+      "impulse": 701.2385041135132,
+      "designation": "701J570",
+      "propellantMass": 0.5299317027891604,
+      "tabsVisited": [
+        3,
+        4
+      ],
+      "alerts": []
+    },
+    "star_6pt": {
+      "nozzle": {
+        "throat": 0.00786,
+        "exit": 0.019257,
+        "efficiency": 0.95,
+        "divAngle": 12.0,
+        "convAngle": 45.0,
+        "throatLength": 0.0025,
+        "slagCoeff": 0.0,
+        "erosionCoeff": 0.0
+      },
+      "propellant": "Nakka - KNSB",
+      "grains": [
+        {
+          "type": "Star Grain",
+          "properties": {
+            "diameter": 0.06,
+            "length": 0.1,
+            "numPoints": 6,
+            "pointLength": 0.0175,
+            "pointWidth": 0.008,
+            "inhibitedEnds": "Neither"
+          }
+        }
+      ],
+      "samples": 63,
+      "burnTime": 1.8600000000000014,
+      "peakPressure": 7231169.814443692,
+      "peakKn": 440.16819072067653,
+      "impulse": 541.4557457230235,
+      "designation": "541I286",
+      "propellantMass": 0.44211386434362593,
+      "tabsVisited": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "alerts": [
+        "WARNING: Low exit pressure, nozzle flow may separate"
+      ]
+    },
+    "finocyl": {
+      "nozzle": {
+        "throat": 0.00748,
+        "exit": 0.018326,
+        "efficiency": 0.95,
+        "divAngle": 12.0,
+        "convAngle": 45.0,
+        "throatLength": 0.0025,
+        "slagCoeff": 0.0,
+        "erosionCoeff": 0.0
+      },
+      "propellant": "Nakka - KNSB",
+      "grains": [
+        {
+          "type": "Finocyl",
+          "properties": {
+            "diameter": 0.06,
+            "length": 0.1,
+            "coreDiameter": 0.018,
+            "numFins": 5,
+            "finWidth": 0.003,
+            "finLength": 0.008,
+            "invertedFins": false,
+            "inhibitedEnds": "Neither"
+          }
+        }
+      ],
+      "samples": 61,
+      "burnTime": 1.8000000000000014,
+      "peakPressure": 7222701.780589545,
+      "peakKn": 439.6831286547749,
+      "impulse": 528.843334343885,
+      "designation": "529I289",
+      "propellantMass": 0.42805167514576525,
+      "tabsVisited": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "alerts": [
+        "WARNING: Low exit pressure, nozzle flow may separate"
+      ]
+    },
+    "moon": {
+      "nozzle": {
+        "throat": 0.00618,
+        "exit": 0.015141,
+        "efficiency": 0.95,
+        "divAngle": 12.0,
+        "convAngle": 45.0,
+        "throatLength": 0.0025,
+        "slagCoeff": 0.0,
+        "erosionCoeff": 0.0
+      },
+      "propellant": "Nakka - KNSB",
+      "grains": [
+        {
+          "type": "Moon Burner",
+          "properties": {
+            "diameter": 0.06,
+            "length": 0.1,
+            "coreDiameter": 0.02,
+            "coreOffset": 0.008,
+            "inhibitedEnds": "Neither"
+          }
+        }
+      ],
+      "samples": 104,
+      "burnTime": 3.0899999999999945,
+      "peakPressure": 7217893.455892225,
+      "peakKn": 439.4076854521875,
+      "impulse": 542.078155332153,
+      "designation": "542I174",
+      "propellantMass": 0.4386244506330859,
+      "tabsVisited": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "alerts": [
+        "WARNING: Low exit pressure, nozzle flow may separate"
+      ]
+    },
+    "cslot": {
+      "nozzle": {
+        "throat": 0.00618,
+        "exit": 0.015141,
+        "efficiency": 0.95,
+        "divAngle": 12.0,
+        "convAngle": 45.0,
+        "throatLength": 0.0025,
+        "slagCoeff": 0.0,
+        "erosionCoeff": 0.0
+      },
+      "propellant": "Nakka - KNSB",
+      "grains": [
+        {
+          "type": "C Grain",
+          "properties": {
+            "diameter": 0.06,
+            "length": 0.1,
+            "slotWidth": 0.008,
+            "slotOffset": 0.0,
+            "inhibitedEnds": "Neither"
+          }
+        }
+      ],
+      "samples": 114,
+      "burnTime": 3.3899999999999926,
+      "peakPressure": 5932356.147239152,
+      "peakKn": 396.0023171162649,
+      "impulse": 554.0028085254911,
+      "designation": "554I162",
+      "propellantMass": 0.45174329232361526,
+      "tabsVisited": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "alerts": [
+        "WARNING: Low exit pressure, nozzle flow may separate"
+      ]
+    }
+  }
+}

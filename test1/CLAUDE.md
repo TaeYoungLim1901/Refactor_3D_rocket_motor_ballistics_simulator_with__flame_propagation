@@ -13,6 +13,18 @@ status checklist, fixed architecture decisions (D1–D12), tolerances, and
 workflow rules. Execute the next unchecked step there; update its status
 table in the same commit.
 
+## openMotor reference harness
+
+`tools/openmotor_compare/` drives a pinned openMotor clone to produce
+`tests/golden/openmotor/*.csv`. The clone is gitignored; `clone.ps1` recreates
+it and installs `shim/_find_perimeter_cy.py` (without which `import motorlib`
+fails — it ships a Cython extension and there is no MSVC toolchain here). No
+separate venv: the test1 venv already has every motorlib dependency.
+**`docs/openmotor_notes.md` is the transcript** of openMotor's semantics,
+constants and property names, all read off the pinned clone. Read it before
+writing anything that has to agree with openMotor. Nothing under `src/` may
+import the clone.
+
 ## Environment (hard-won facts — do not rediscover)
 
 - **PySide6, not PyQt5**: `Signal`/`Slot`, `app.exec()`. Never use PyQt5 APIs.
