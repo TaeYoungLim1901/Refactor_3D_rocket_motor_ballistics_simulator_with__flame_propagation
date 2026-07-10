@@ -291,9 +291,10 @@ class ParamPanel(QWidget):
         sim_form.addRow("Max time (s)", self.max_time)
 
         # Live "resulting grid" read-out so the user can see the Nx*Ny*Nz the
-        # chosen voxel size implies (and whether it blows past the cell caps)
-        # before committing to a run.
-        for widget in (self.outer_diameter, self.length, self.voxel_size):
+        # chosen voxel size implies, and its memory cost, before committing to
+        # a run. dt_macro/max_time enter through the playback frame cache.
+        for widget in (self.outer_diameter, self.length, self.voxel_size,
+                       self.dt_macro, self.max_time):
             widget.valueChanged.connect(self._update_grid_readout)
         self._update_grid_readout()
 
@@ -432,17 +433,23 @@ class ParamPanel(QWidget):
     def clear_modified(self):
         self._is_modified = False
 
-    def _update_grid_readout(self):
-        nx, ny, nz = geometry.isotropic_grid_dims(
+    def grid_cost(self):
+        """Cell count + peak-memory estimate for the current inputs, including
+        the 3D playback frame cache (bounded by max_time/dt_macro steps)."""
+        return geometry.estimate_grid_cost(
             self.outer_diameter.value() * MM / 2.0, self.length.value() * MM,
             self.voxel_size.value() * MM,
+            frame_count=int(self.max_time.value() / self.dt_macro.value()) + 1,
         )
-        total = nx * ny * nz
-        over = (max(nx, ny, nz) > geometry.MAX_VOXELS_PER_AXIS
-                or total > geometry.MAX_TOTAL_VOXELS)
-        text = f"{nx} x {ny} x {nz}  ({total:,} cells)"
-        if over:
-            text += "  -- too large, increase voxel size"
+
+    def _update_grid_readout(self):
+        cost = self.grid_cost()
+        nx, ny, nz = cost.dims
+        text = f"{nx} x {ny} x {nz}  ({cost.cells:,} cells)"
+        if cost.over_soft_limit:
+            # Not an error anymore -- large grids are allowed on a machine
+            # with the RAM, and Start asks for confirmation before running one.
+            text += f"  -- large, up to ~{cost.total_gb:.1f} GB"
         self.grid_dims_label.setText(text)
 
     def _redraw_nozzle_profile(self):

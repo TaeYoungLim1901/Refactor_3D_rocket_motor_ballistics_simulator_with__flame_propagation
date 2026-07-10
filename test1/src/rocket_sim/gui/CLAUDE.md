@@ -17,6 +17,11 @@ numpy/VTK state directly.
   _watch(...)` or Start won't reconfigure after the user edits it.
 - Ignition combo is never locked by shape anymore (G5 generalized flame
   spread to every shape); do not reintroduce a shape-based full-core lock.
+- Grid size is never rejected. `ParamPanel.grid_cost()` (which includes the
+  playback frame cache, so it depends on dt_macro/max_time too — both are
+  wired to `_update_grid_readout`) feeds `MainWindow._confirm_grid_cost`,
+  a Yes/No dialog shown only past the soft limit. `_configure` then calls
+  `make_grid_isotropic(..., warn_over_soft_limit=False)`.
 
 ## Layout decisions (user-driven; don't regress)
 - ParamPanel = three side-by-side columns (Grain | Chamber+Sim+buttons |

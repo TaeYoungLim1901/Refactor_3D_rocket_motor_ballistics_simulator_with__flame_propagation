@@ -11,7 +11,7 @@
 | 0.1 | MASTER_PLAN 커밋 + CLAUDE.md 갱신 | S | headless | ✅ | 685459c |
 | 0.2 | pyyaml 설치 + requirements 핀 | S | headless | ✅ | (this) |
 | 0.3 | 3D 골든 베이스라인 자동화 | M | headless | ✅ | (this) — 68행 완주 ×2, 각 ~5 s, 절단 불필요 |
-| 0.4 | 복셀 캡 → 경고+동의 정책 (D11) | S | USER | ⬜ | |
+| 0.4 | 복셀 캡 → 경고+동의 정책 (D11) | S | USER | ✅ 코드완료, GUI 확인 대기 | (this) — 96 B/cell 실측 |
 | 1.1 | propellant.py + 내장 라이브러리 | M | headless | ⬜ | |
 | 1.2 | 3D 스택 propellant 스레딩 (비트 동일) | M | headless | ⬜ | |
 | 1.3 | erosive_enabled 기본 OFF (물리 변경) | S | USER | ⬜ | |
@@ -211,12 +211,15 @@ Nakka - KNSB 5탭 (SI; k=1.1361, t=1520, m=39.9 공통):
   erosive 현행 ON) → `tests/golden/baseline_3d_bates*.csv` (t,pc,thrust,ab,vc,m_gen,m_out 전체 정밀도) +
   `tests/test_3d_regression.py` (rtol=1e-12). 수동 motor_data.csv 프로토콜 대체. 실행 >120 s면 절단 골든+
   거친 복셀 완주 케이스 병행(측정 후 결정, 테스트 docstring에 기록). Gate: headless.
-- **0.4 (S)** **복셀 캡 정책 전환 (D11, 사용자 요구)**: geometry.py의 하드 raise 제거 →
-  `estimate_grid_cost(...)` 헬퍼(복셀 수 + 예상 RAM GB; 복셀당 바이트는 구현 시 실측하여 상수화,
-  φ/F/EDT 임시 포함 대략 50–100 B/voxel) 신설. GUI: 소프트 임계(20M) 초과 시
-  QMessageBox 경고("예상 메모리 ~X GB, 계속?") Yes 시 진행; 헤드리스 `run_simulation`은 경고 로그만
-  (파라미터 `voxel_warn_threshold` 무시 가능). 기존 캡 상수는 소프트 임계 기본값으로 재사용.
-  편차: 없음(기본 동작 동일, 상한만 개방). **Gate: USER** (대형 그리드 다이얼로그 확인).
+- **0.4 (S)** **복셀 캡 정책 전환 (D11, 사용자 요구)** — 완료. `make_grid_isotropic`의 하드 raise 제거 →
+  `RuntimeWarning`(`warn_over_soft_limit=False`로 억제 가능). `estimate_grid_cost(outer_radius, length,
+  voxel_size, frame_count=0)` → `GridCost(dims, cells, solver_bytes, frame_bytes, total_gb, over_soft_limit)`.
+  상수는 **실측**: `BYTES_PER_CELL_SOLVER=96` (전연소 peak working set − 150 MB 프로세스 베이스라인;
+  1.2/0.9/0.75 mm에서 84.9/88.7/89.6 B/cell), `BYTES_PER_CELL_FRAME=4` (GUI float32 재생 캐시).
+  `MAX_*` → `WARN_VOXELS_PER_AXIS`/`WARN_TOTAL_VOXELS`(400 / 20M, 소프트).
+  GUI: `ParamPanel.grid_cost()` → readout("-- large, up to ~X GB")과 `MainWindow._confirm_grid_cost`
+  Yes/No 다이얼로그(초과 시에만). 편차: 없음(기본 그리드 동작 동일, 상한만 개방; 골든 비트 동일).
+  **Gate: USER** (대형 그리드 다이얼로그 확인).
 
 ### Phase 1 — 추진제 모델
 - **1.1 (M)** `propellant.py` + 내장 라이브러리 + `tests/test_propellant.py`

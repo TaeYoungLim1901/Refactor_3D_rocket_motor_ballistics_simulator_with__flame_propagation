@@ -14,7 +14,8 @@ a smooth, scrubbable animation. The Pc/F/Ab plots still update live every step
 import math
 
 from PySide6.QtCore import QThread, QTimer, Signal
-from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QTabWidget, QWidget
+from PySide6.QtWidgets import (
+    QHBoxLayout, QMainWindow, QMessageBox, QTabWidget, QWidget)
 
 from rocket_sim import geometry
 from rocket_sim.gui.param_panel import ParamPanel
@@ -84,17 +85,39 @@ class MainWindow(QMainWindow):
         self._g_peak = 0.0
         self._stats_meta = None
 
+    def _confirm_grid_cost(self):
+        """Large grids are permitted -- the user is told what one will cost and
+        decides. Returns False only if they decline. Nothing is allocated here.
+        """
+        cost = self.param_panel.grid_cost()
+        if not cost.over_soft_limit:
+            return True
+        nx, ny, nz = cost.dims
+        answer = QMessageBox.question(
+            self, "Large grid",
+            f"This voxel size gives a {nx} x {ny} x {nz} grid "
+            f"({cost.cells:,} cells).\n\n"
+            f"Estimated peak memory: ~{cost.total_gb:.1f} GB, and the run will "
+            "be slow. If that exceeds your free RAM the simulation may be "
+            "killed mid-run.\n\nRun it anyway?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        return answer == QMessageBox.Yes
+
     def _configure(self):
         """Returns True on success, False if the params failed validation
-        (get_config already showed the warning dialog)."""
+        (get_config already showed the warning dialog) or the user declined an
+        oversized grid."""
         cfg = self.param_panel.get_config()
         if cfg is None:
+            return False
+        if not self._confirm_grid_cost():
             return False
         # Cubic-voxel grid derived from the target voxel edge length (dx == dy
         # == dz), not a single shared grid count -- see geometry.make_grid_
         # isotropic and param_panel's "Target voxel size" input.
         grid = geometry.make_grid_isotropic(
             cfg["params"].outer_radius, cfg["params"].length, cfg["voxel_size"],
+            warn_over_soft_limit=False,   # _confirm_grid_cost already asked
         )
         self.viz_panel.set_grid(grid, outer_radius=cfg["params"].outer_radius)
         self.plot_panel.reset()

@@ -45,6 +45,17 @@
   have a real initial Ab so `_burn_started` is True from step 1 and their
   behavior is unchanged (bit-identical).
 
+## Grid sizing is advisory, not capped (MASTER_PLAN D11)
+- `make_grid_isotropic` no longer raises on a big grid: past
+  `WARN_VOXELS_PER_AXIS`/`WARN_TOTAL_VOXELS` it emits a RuntimeWarning
+  (suppress with `warn_over_soft_limit=False`). Users with the RAM may run
+  unbounded grids; the GUI asks for confirmation instead (`MainWindow.
+  _confirm_grid_cost`). Do not reintroduce a hard cap.
+- `estimate_grid_cost(...)` gives dims/cells/bytes without allocating.
+  `BYTES_PER_CELL_SOLVER = 96` is EMPIRICAL: peak working set of a full BATES
+  burn minus a ~150 MB process baseline, measured at 1.2/0.9/0.75 mm voxels
+  (84.9/88.7/89.6 B/cell). Re-measure it if the solver's array set changes.
+
 ## Known limitations (documented, do not "fix" casually)
 - Late-burn Ab sawtooth on web-uniform shapes (worst: moon burner): when a
   large surface reaches sub-voxel web thickness against the inhibited OD

@@ -2,7 +2,9 @@
 per-z-slice profiles used by the quasi-1D ballistics model)."""
 
 import math
+import warnings
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import numpy as np
 from skimage.measure import marching_cubes
@@ -50,13 +52,63 @@ def make_grid(outer_radius, length, nx, ny, nz, radial_margin=1.15):
     return SimulationGrid(nx, ny, nz, dx, dy, dz)
 
 
-# Guardrails so an aggressively small target voxel size on a large motor
-# raises a clear, actionable error instead of silently trying to allocate a
-# multi-GB grid (and OOM-ing mid-run). Chosen generously: 400/axis and 20M
-# total still comfortably admit a 1 mm voxelization of a representative
-# small-to-mid KNSB motor. See docs/assumptions.md.
-MAX_VOXELS_PER_AXIS = 400
-MAX_TOTAL_VOXELS = 20_000_000
+# Soft guardrails, NOT hard caps: a large grid is a legitimate choice on a
+# machine with the RAM for it, so an oversized request warns (headless) or
+# asks for confirmation (GUI) instead of raising. 400/axis and 20M total is
+# roughly where a 1 mm voxelization of a small-to-mid KNSB motor stops being
+# comfortable on an ordinary laptop.
+WARN_VOXELS_PER_AXIS = 400
+WARN_TOTAL_VOXELS = 20_000_000
+
+# Measured peak working set of a full BATES burn, minus the ~150 MB
+# interpreter/numba/scipy baseline, divided by cell count: 84.9 / 88.7 / 89.6
+# B/cell at 1.2 / 0.9 / 0.75 mm voxels (slope between the outer two: 91 B).
+# Covers phi, the speed field, the masks and the transient marching-cubes and
+# EDT-reinitialization allocations. Rounded up for headroom.
+BYTES_PER_CELL_SOLVER = 96
+# The GUI additionally caches one float32 copy of phi per macro step for 3D
+# playback (animation.FrameCache).
+BYTES_PER_CELL_FRAME = 4
+BASE_PROCESS_BYTES = 150_000_000
+
+
+class GridCost(NamedTuple):
+    """What a candidate grid would cost, without allocating it."""
+    dims: tuple
+    cells: int
+    solver_bytes: int
+    frame_bytes: int
+
+    @property
+    def total_bytes(self):
+        return BASE_PROCESS_BYTES + self.solver_bytes + self.frame_bytes
+
+    @property
+    def total_gb(self):
+        return self.total_bytes / 2**30
+
+    @property
+    def over_soft_limit(self):
+        return (max(self.dims) > WARN_VOXELS_PER_AXIS
+                or self.cells > WARN_TOTAL_VOXELS)
+
+
+def estimate_grid_cost(outer_radius, length, voxel_size, radial_margin=1.15,
+                       frame_count=0):
+    """Cell count and peak-memory estimate for the grid make_grid_isotropic
+    would build. `frame_count` is the number of cached playback frames (0 for
+    a headless run; for the GUI, an upper bound is max_time/dt_macro + 1,
+    since a run that burns out early caches fewer).
+
+    The byte figures are empirical (see BYTES_PER_CELL_SOLVER) and good to
+    about +/-10%; they exist to let a user judge whether a grid fits in RAM,
+    not to be exact.
+    """
+    dims = isotropic_grid_dims(outer_radius, length, voxel_size, radial_margin)
+    cells = dims[0] * dims[1] * dims[2]
+    return GridCost(dims=dims, cells=cells,
+                    solver_bytes=cells * BYTES_PER_CELL_SOLVER,
+                    frame_bytes=cells * BYTES_PER_CELL_FRAME * frame_count)
 
 
 def isotropic_grid_dims(outer_radius, length, voxel_size, radial_margin=1.15):
@@ -84,7 +136,8 @@ def isotropic_grid_dims(outer_radius, length, voxel_size, radial_margin=1.15):
     return nx, ny, nz
 
 
-def make_grid_isotropic(outer_radius, length, voxel_size, radial_margin=1.15):
+def make_grid_isotropic(outer_radius, length, voxel_size, radial_margin=1.15,
+                        warn_over_soft_limit=True):
     """Build a SimulationGrid with perfectly cubic voxels: dx == dy == dz ==
     voxel_size exactly. The number of cells on each axis is derived from the
     absolute bounding-box dimensions (isotropic_grid_dims), NOT from a single
@@ -98,16 +151,23 @@ def make_grid_isotropic(outer_radius, length, voxel_size, radial_margin=1.15):
     gradient magnitude and therefore the front speed. Fixing the *voxel
     edge* instead and letting the per-axis count float guarantees a genuinely
     isotropic stencil regardless of L/D. See docs/assumptions.md.
+
+    A grid past the soft limits (WARN_TOTAL_VOXELS et al.) is allowed -- it
+    only warns, so a machine with the RAM can run it. Pass
+    warn_over_soft_limit=False to silence that (the GUI does, because it has
+    already put the same estimate in front of the user).
     """
-    nx, ny, nz = isotropic_grid_dims(outer_radius, length, voxel_size, radial_margin)
-    if max(nx, ny, nz) > MAX_VOXELS_PER_AXIS or (nx * ny * nz) > MAX_TOTAL_VOXELS:
-        raise ValueError(
+    cost = estimate_grid_cost(outer_radius, length, voxel_size, radial_margin)
+    if warn_over_soft_limit and cost.over_soft_limit:
+        nx, ny, nz = cost.dims
+        warnings.warn(
             f"target voxel size {voxel_size * 1e3:.3g} mm yields a "
-            f"{nx}x{ny}x{nz} = {nx * ny * nz:,} cell grid, exceeding the "
-            f"{MAX_VOXELS_PER_AXIS}/axis or {MAX_TOTAL_VOXELS:,} total cap; "
-            "increase the target voxel size."
+            f"{nx}x{ny}x{nz} = {cost.cells:,} cell grid, past the soft limit "
+            f"of {WARN_VOXELS_PER_AXIS}/axis or {WARN_TOTAL_VOXELS:,} total; "
+            f"expect roughly {cost.total_gb:.1f} GB of memory and a long run.",
+            RuntimeWarning, stacklevel=2,
         )
-    return SimulationGrid(nx, ny, nz, voxel_size, voxel_size, voxel_size)
+    return SimulationGrid(*cost.dims, voxel_size, voxel_size, voxel_size)
 
 
 def compute_inhibited_mask(grid, shape, params):
