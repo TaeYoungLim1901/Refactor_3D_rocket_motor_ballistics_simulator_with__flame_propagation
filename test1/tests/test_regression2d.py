@@ -18,7 +18,8 @@ import pytest
 
 from rocket_sim import geometry
 from rocket_sim.grain_shapes import (
-    BatesGrainParams, ConicalGrainParams, EndBurnerGrainParams,
+    BatesGrainParams, CGrainParams, ConicalGrainParams, DGrainParams,
+    EndBurnerGrainParams, FinocylGrainParams, MoonGrainParams,
     RodTubeGrainParams, StarGrainParams, build_grain_sdf, core_boundary_radius)
 from rocket_sim.regression2d import (
     BatesRegression, ConicalRegression, EndBurnerRegression,
@@ -182,6 +183,108 @@ def test_a_fully_inhibited_grain_keeps_its_length_and_burns_only_the_wall():
     regression = BatesRegression(_BATES, "Both")
     assert regression.regressed_length(10 * MM) == _BATES.length
     assert regression.web_left(10 * MM) == pytest.approx(10 * MM)
+
+
+def _moon_closed_form(web, outer, core, offset, length):
+    """A moon burner's port at depth `web` is the disk of radius core+web about
+    the offset centre, clipped by the OD. So the burning perimeter is the arc of
+    that circle inside the OD, and the face area is the OD disk minus the lens.
+    """
+    radius = core + web
+    cosine = (outer**2 - offset**2 - radius**2) / (2 * offset * radius)
+    if cosine >= 1.0:
+        perimeter = 2 * math.pi * radius            # port wholly inside the OD
+    elif cosine <= -1.0:
+        perimeter = 0.0
+    else:
+        perimeter = radius * (2 * math.pi - 2 * math.acos(cosine))
+
+    separation = offset
+    if separation >= outer + radius:
+        lens = 0.0
+    elif separation <= abs(outer - radius):
+        lens = math.pi * min(outer, radius) ** 2
+    else:
+        first = (separation**2 + radius**2 - outer**2) / (2 * separation * radius)
+        second = (separation**2 + outer**2 - radius**2) / (2 * separation * outer)
+        lens = (radius**2 * math.acos(first) + outer**2 * math.acos(second)
+                - 0.5 * math.sqrt((-separation + radius + outer)
+                                  * (separation + radius - outer)
+                                  * (separation - radius + outer)
+                                  * (separation + radius + outer)))
+    face = math.pi * outer**2 - lens
+    return perimeter, perimeter * max(length - 2 * web, 0.0) + 2 * face
+
+
+def test_the_moon_map_matches_its_closed_form_all_the_way_to_burnout():
+    """The moon burner is the one map shape with a tractable closed form at
+    every web, so it arbitrates. It also has the nastiest geometry: its core
+    circle becomes TANGENT to the case wall at burnout, where a perimeter that
+    chops a fixed number of pixels off the outer diameter loses an O(1)
+    fraction of the surface.
+    """
+    outer, core, offset, length = 30 * MM, 10 * MM, 8 * MM, 100 * MM
+    params = MoonGrainParams(outer, core, offset, length)
+    mapped = GrainRegressionMap("moon", params)
+
+    for web in (0.0, 0.5 * MM, 8 * MM, 15 * MM, 21 * MM, 26 * MM, 27 * MM):
+        perimeter, _ = _moon_closed_form(web, outer, core, offset, length)
+        assert mapped.core_perimeter(web) == pytest.approx(perimeter, rel=1e-2)
+    # ...and near the start, where nothing is tangent, it is far better than that.
+    perimeter, burning = _moon_closed_form(0.0, outer, core, offset, length)
+    assert mapped.core_perimeter(0.0) == pytest.approx(perimeter, rel=1e-3)
+    assert mapped.burning_area(0.0) == pytest.approx(burning, rel=1e-3)
+
+
+def test_a_slot_that_reaches_the_case_does_not_burn_along_it():
+    """A C grain's port runs out to the case wall, and a D grain's is a chord.
+    Seeding the web map from the OD-CLIPPED port would put a slice of the
+    inhibited case wall into the zero set: the C grain's initial perimeter came
+    out +7.1% high that way. `GrainRegressionMap` seeds `port_field_2d`, which
+    is not clipped, and restricts to the OD afterwards.
+    """
+    half_width, outer = 4 * MM, 30 * MM
+    wall_end = math.sqrt(outer**2 - half_width**2)
+    expected = 2 * wall_end + 2 * half_width          # two walls plus the back
+    mapped = GrainRegressionMap("cgrain", CGrainParams(outer, 2 * half_width, 0.0, 100 * MM))
+    assert mapped.core_perimeter(0.0) == pytest.approx(expected, rel=2e-3)
+
+    offset = 15 * MM
+    chord = 2 * math.sqrt(outer**2 - offset**2)
+    mapped = GrainRegressionMap("dgrain", DGrainParams(outer, offset, 100 * MM))
+    assert mapped.core_perimeter(0.0) == pytest.approx(chord, rel=2e-3)
+
+
+@pytest.mark.parametrize("shape,params", [
+    ("bates", _BATES),
+    ("star", _STAR),
+    ("moon", MoonGrainParams(30 * MM, 10 * MM, 8 * MM, 100 * MM)),
+    ("finocyl", FinocylGrainParams(30 * MM, 9 * MM, 5, 3 * MM, 8 * MM, 100 * MM)),
+    ("cgrain", CGrainParams(30 * MM, 8 * MM, 0.0, 100 * MM)),
+    ("dgrain", DGrainParams(30 * MM, 15 * MM, 100 * MM)),
+])
+def test_the_map_sweeps_face_area_at_its_own_core_perimeter(shape, params):
+    """The coarea identity, dA_face/dw = -P_core(w), on the MAP rather than a
+    closed form. It needs no external reference, and it is what caught the
+    3-pixel outer-diameter cull this project had copied from openMotor: with
+    that cull, every shape whose front reaches the case wall violated it by
+    2.4% to 12.7%.
+
+    `face_area` counts voxels against a strict `>`, so both sampled levels must
+    sit OFF the grid of values the web map actually takes, or a whole column
+    joins or leaves the count at once. A D grain's web map is exactly
+    `slot_offset - x` (integer multiples of the cell); a C grain's is
+    `|y| - slot_width/2` (half-integer multiples). The offsets below miss both,
+    and the step is wide enough that one cell of quantization does not matter.
+    """
+    mapped = GrainRegressionMap(shape, params)
+    step = 5.5 * mapped.cell
+    for base in (2 * MM, 8 * MM, 14 * MM, 18 * MM):
+        web = base + 0.27 * mapped.cell
+        if web + step >= mapped.wall_web:
+            continue
+        swept = -(mapped.face_area(web + step) - mapped.face_area(web - step)) / (2 * step)
+        assert swept == pytest.approx(mapped.core_perimeter(web), rel=2e-2)
 
 
 def test_regression_for_picks_closed_forms_over_the_map():

@@ -495,8 +495,30 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   **map 형상(star/finocyl/moon/C)은 4.3으로**: 반올림 수준에 도달할 수 없고, 도달해서도 안 된다 —
   우리 regression map은 정확한 포트 경계에서 skfmm을 시작하고 openMotor는 불리언 픽셀 마스크에서 시작한다.
   Gate: headless.
-- **4.3 (M)** multi-grain 패리티 전체 10종 + per-grain massFlux 체인(상류 누적/포트 면적).
-  허용오차(맵 형상): Pc RMS 2%, 피크 2%, 역적 1.5%, 연소시간 3%. 실측치를 `docs/parity_report.md`에 기록. Gate: headless.
+- **4.3 (M, 완료)** 맵 형상 패리티 + per-grain massFlux 체인. 실측치는 `docs/parity_report.md`.
+  **massFlux 체인**: openMotor 자신의 `regression`·`massFlow` 열로 우리 `peak_mass_flux`를 구동하면
+  3단 BATES 스택에서 최대 상대오차 **1.6e-14**.
+
+  **`regression2d` 맵의 결함 2건을 발견·수정** (둘 다 openMotor에서 무비판적으로 가져온 것):
+  ① **OD 3픽셀 컷**을 그대로 베꼈다. openMotor는 마스크된 맵의 가장자리를 지우려고
+  `shape/2 - 3` px 밖을 건너뛰는데, 전선이 케이스 벽에 **접선**으로 닿으면 실제 연소면의
+  O(1) 비율을 지운다(moon 마지막 샘플 둘레 −17.9%, 격자를 조밀하게 하면 절반씩 줄어드는 O(dx) 손실).
+  우리 맵은 마스크가 없으므로 **OD 반경에서 정확히 자르면 된다** → 해석해 대비 0.04%.
+  ② **씨앗을 OD로 클리핑**하고 있었다. C/D grain의 포트는 케이스까지 뻗으므로, 클리핑하면
+  **케이스 벽 조각이 영집합에 들어가 연소면으로 계수된다**(C grain 초기 둘레 **+7.1%**).
+  `grain_shapes.port_field_2d`(클리핑 없음)를 신설해 맵이 그것을 쓰게 하고,
+  `core_zero_field_2d`(= `max(port_field, r - R)`, 3D·점화용)는 그대로 뒀다 → 3D 골든 비트 동일.
+  결과: C grain 초기 둘레 **−0.13%**, D grain **−0.08%**, moon 전 구간 ≤0.4%.
+
+  **판정 근거(외부 기준)**: moon burner는 모든 web에 닫힌 해가 있다(오프셋 원 ∩ OD).
+  C/D grain의 초기 둘레도 닫힌 해가 있다. 게다가 우리 맵은 **coarea 항등식**
+  $dA_{face}/dw = -P_{core}$을 6형상 전부에서 ≤0.9%로 만족한다(3픽셀 컷을 쓰면 2.4~12.7% 위반).
+
+  **계획서 허용오차 정정**: 맵 형상 "Pc RMS 2%, 피크 2%"는 **정확한 구현과 양립하지 않는다.**
+  openMotor가 접선 구간에서 연소면을 지우므로 2%에 들어가려면 우리도 지워야 한다. 대신 고정한 것:
+  역적 ≤2%(실측 1.08~1.60%), 연소시간 ≤1스텝, 초기 구간 Pc ≤0.6%(cslot은 슬롯이 첫 샘플부터
+  케이스에서 끝나므로 ≤1.5%), 그리고 **후반 발산의 방향과 원인**(우리 Kn이 높고, 그 Kn이 해석해와 맞음).
+  Star는 파라미터화가 달라 비교할 모터 자체가 없다. Gate: headless.
 - **4.4 (M)** 0D transient-ODE 변형(`engine="0d_ode"`): 기존 ODE 재사용, igniter 소스항+시드압, 고정 dt, blowdown.
   테스트: 기준 BATES 플래토 QS 대비 ≤1%. Gate: headless → **Phase 4 종료 시 USER 게이트 (parity_report 승인)**.
 

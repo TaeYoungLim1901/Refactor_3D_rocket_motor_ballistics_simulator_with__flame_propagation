@@ -588,41 +588,51 @@ def _signed_polygon_distance(polygon, x, y):
     return np.where(inside, -closest, closest).reshape(x.shape)
 
 
-def core_zero_field_2d(shape, params, x, y):
-    """A field that is positive in the solid and whose ZERO SET is exactly the
-    initial port boundary -- no quantization to the grid.
+def port_field_2d(shape, params, x, y):
+    """Positive in the propellant, zero exactly on the PORT WALL, negative in
+    the port. The port is NOT clipped to the outer diameter here.
 
-    It is not a distance function; `core_sdf_2d` turns it into one. What matters
-    here is only where it crosses zero, because that is the grain surface the
-    level set starts from and marching cubes measures.
+    This is the surface that burns. For `cgrain` and `dgrain` the port runs out
+    to the case, and clipping it at the OD would put a slice of the case wall
+    into the zero set -- a "burning surface" that is actually the inhibited
+    liner. `GrainRegressionMap` therefore seeds from this field and restricts
+    to the OD afterwards. On the reference C grain that is the difference
+    between a perimeter of +7.1% and one of -0.1%.
 
-    Ports built from an intersection of convex conditions combine with `max`,
-    which reproduces the intersection's boundary exactly. Note that
-    `_port_mask_2d` clips its ports to the outer diameter, so the `r - R` term
-    is part of the port, not an afterthought: outside the OD the field is
-    positive, i.e. solid case material, exactly as the mask has always said.
+    Ports made of an intersection of convex conditions combine with `max`,
+    which reproduces the intersection's boundary exactly. It is not a distance
+    function; skfmm makes it one.
     """
     radius = np.hypot(x, y)
     if shape == "cgrain":
         validate_cgrain_params(params)
-        return np.maximum.reduce([
-            params.slot_offset - x,
-            np.abs(y) - params.slot_width / 2.0,
-            radius - params.outer_radius])
+        return np.maximum(params.slot_offset - x,
+                          np.abs(y) - params.slot_width / 2.0)
     if shape == "dgrain":
         validate_dgrain_params(params)
-        return np.maximum(params.slot_offset - x, radius - params.outer_radius)
+        return params.slot_offset - x
     if shape == "rodtube":
         validate_rodtube_params(params)
         return np.maximum(params.rod_radius - radius, radius - params.core_radius)
     if shape == "dxf":
         validate_dxf_params(params)
-        return np.maximum(_signed_polygon_distance(params.polygon, x, y),
-                          radius - params.outer_radius)
+        return _signed_polygon_distance(params.polygon, x, y)
     # Everything else is star-shaped about the axis, so its port boundary is the
-    # graph of r_core(theta) and `r - r_core` vanishes on it exactly. Outside
-    # the OD this is positive (solid), matching the mask convention above.
+    # graph of r_core(theta) and `r - r_core` vanishes on it exactly.
     return radius - core_boundary_radius(shape, params, np.arctan2(y, x))
+
+
+def core_zero_field_2d(shape, params, x, y):
+    """`port_field_2d` clipped to the grain: positive outside the outer
+    diameter, because everything out there is case, not gas.
+
+    This is what the 3D level set is built from, so its sign must reproduce
+    `build_2d_cross_section_mask` everywhere. The clip is a no-op for every
+    shape whose port already lies inside the OD (all of them except `cgrain`
+    and `dgrain`, whose slots reach the case wall).
+    """
+    return np.maximum(port_field_2d(shape, params, x, y),
+                      np.hypot(x, y) - params.outer_radius)
 
 
 def core_sdf_2d(shape, params, x, y, dx, dy):

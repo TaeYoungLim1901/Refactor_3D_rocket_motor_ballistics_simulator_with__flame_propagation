@@ -212,6 +212,23 @@ Never seed a level set from it.
   perforated grains, at BOTH ends for conical (its port narrows the other way),
   and is identically zero for an end burner. Verified against the pinned clone
   to 5e-15 or exactly.
+- **The map seeds `port_field_2d`, NOT `core_zero_field_2d`.** The web is the
+  distance from the burning port wall; a C or D grain's port runs out to the
+  case, so the OD-clipped field puts a slice of the inhibited case wall into the
+  zero set and counts it as burning surface (C grain: +7.1% on the initial
+  perimeter). The 3D level set needs the clip — out there is case, not gas — so
+  the two fields exist separately. Do not merge them.
+- **Do not cull contour segments by a pixel margin.** openMotor drops everything
+  within 3 px of the OD; copied here, it deleted real surface wherever the front
+  went tangent to the case (moon at burnout: perimeter −17.9%, halving with the
+  grid — an O(dx) chop). Cut at the outer radius itself. The coarea identity
+  `dA_face/dw = -P_core` is the cheap detector: it holds to ≤0.9% for every map
+  shape now, and was violated by 2.4–12.7% with the cull.
+- `face_area` is a voxel count against a strict `>`. When you probe its
+  derivative, keep BOTH levels off the grid of values the web map takes — a D
+  grain's is `slot_offset - x` (integer multiples of the cell), a C grain's is
+  `|y| - slot_width/2` (half-integer multiples). Land on one and a whole column
+  joins the count at once, which looks exactly like a physics bug.
 - `endburner` is 0D-only (`motor.ZERO_D_ONLY_SHAPES`): no port, no
   cross-section, and `build_grain_sdf` raises for it. openMotor gives it no
   `inhibitedEnds`, so neither do we, and it must be the forward-most grain.
