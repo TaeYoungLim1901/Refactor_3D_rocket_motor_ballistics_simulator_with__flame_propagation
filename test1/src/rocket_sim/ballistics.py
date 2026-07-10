@@ -168,10 +168,6 @@ BURNOUT_UNBURNED_FRACTION = 0.02
 # ambient exactly).
 BLOWDOWN_PC_STOP_RATIO = 1.01
 
-# Skin-friction loss on the thrust coefficient (openMotor motor.py::calcForce
-# uses this fixed constant; see plan §B.3).
-SKIN_LOSS = 0.99
-
 # --- Thermodynamic sliver failure (see SimulationState._consume_slivers) ---
 # A connected chunk of still-burnable propellant whose volume falls below
 # this fraction of the initially-burnable volume is treated as a
@@ -444,18 +440,11 @@ class SimulationState:
         if self.pc > self.p_amb:
             pe = nozzle.exit_pressure_ratio(self.epsilon, self.gamma) * self.pc
             cf_ideal = nozzle.thrust_coefficient(self.pc, pe, self.p_amb, self.epsilon, self.gamma)
-            # openMotor loss chain (motor.py::calcForce, plan §B.3):
-            # divergence cosine loss, throat aspect-ratio loss, nozzle
-            # efficiency, and skin friction applied to Cf only (the additive
-            # (1 - skinLoss) term restores the momentum fraction unaffected
-            # by wall friction). Defaults (0 deg, 0 length, eta=1) give
-            # cf_adj = 0.99 * (0.99 * cf_ideal + 0.01) ~ 1.4% below ideal.
+            # openMotor's loss chain, now shared with the 0D engine
+            # (nozzle.adjusted_cf). Bit-identical to the inline version.
             d_throat = math.sqrt(4.0 * self.At / math.pi)
-            aspect = self.throat_length / d_throat
-            throat_loss = 0.95 if aspect > 0.45 else 0.99 - 0.0333 * aspect
-            div_loss = (1.0 + math.cos(math.radians(self.div_angle_deg))) / 2.0
-            cf = div_loss * throat_loss * self.nozzle_eff * (
-                SKIN_LOSS * cf_ideal + (1.0 - SKIN_LOSS))
+            cf = nozzle.adjusted_cf(cf_ideal, d_throat, self.throat_length,
+                                    self.div_angle_deg, self.nozzle_eff)
             # Clamped at 0: the simple isentropic Cf formula can go slightly
             # negative when pc is only just above p_amb (pe < p_amb for a
             # fixed expansion ratio sized for a much higher operating

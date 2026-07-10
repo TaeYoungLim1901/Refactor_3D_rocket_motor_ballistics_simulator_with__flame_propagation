@@ -1,16 +1,22 @@
-"""Phase 1 CLI harness: exercise the geometry + level-set engine with no GUI.
+"""Headless entry points.
 
-Uses a fixed, hardcoded test burn rate (ballistics isn't wired in until Phase 3).
-Dumps phi snapshots + metadata to an output directory for the Phase 2 viewer.
+    rocket_sim.cli sim0d motor.rsim -o out.csv     run the 0D engine on a document
+    rocket_sim.cli burnback --shape star ...       dump level-set phi snapshots
+
+`burnback` is the original Phase 1 harness: a fixed, hardcoded burn rate driving
+the geometry and level set with no chamber model, writing phi snapshots for the
+viewer. `sim0d` is the real simulator, and reads a `.rsim` or `.ric` motor.
 """
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 
-from rocket_sim import geometry, grain_shapes, ignition, levelset, paths
+from rocket_sim import geometry, grain_shapes, ignition, levelset, paths, sim0d
+from rocket_sim.fileio import ric, rsim
 
 
 def build_params(shape, outer_radius, core_or_inner_radius, length,
@@ -75,8 +81,62 @@ def run(args):
         np.save(out_dir / f"phi_step_{step:04d}.npy", phi)
 
 
+def load_motor(path):
+    """Read a motor document. `.ric` opens in openMotor-faithful mode (see
+    fileio/ric.py); `.rsim` carries our own engine and loss settings."""
+    path = Path(path)
+    if path.suffix.lower() == ".ric":
+        return ric.load(path)
+    return rsim.load(path)
+
+
+def run_sim0d(args):
+    config = load_motor(args.motor)
+    if args.parity:
+        # What a .ric import already does: reproduce openMotor exactly.
+        config.rsim.engine = "0d_qs"
+        config.rsim.cstar_eff = 1.0
+        config.rsim.cd = 1.0
+
+    result = sim0d.run_0d(config)
+    for alert in result.alerts:
+        print(alert, file=sys.stderr)
+    if not result.success:
+        return 1
+
+    if args.out:
+        Path(args.out).write_text(sim0d.to_csv(result), encoding="utf-8")
+        print(f"wrote {len(result.channels['time'])} samples to {args.out}")
+
+    print(f"burn time   {result.burn_time():.4f} s")
+    print(f"peak Pc     {result.max_pressure() / 1e6:.4f} MPa")
+    print(f"impulse     {result.impulse():.3f} N*s")
+    print(f"prop mass   {result.propellant_mass() * 1e3:.2f} g")
+    return 0
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Phase 1 level-set burnback harness")
+    parser = argparse.ArgumentParser(description="rocket_sim headless tools")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    zero_d = sub.add_parser("sim0d", help="run the 0D engine on a motor document")
+    zero_d.add_argument("motor", help="path to a .rsim or .ric motor file")
+    zero_d.add_argument("-o", "--out", help="write the channel table here as CSV")
+    zero_d.add_argument("--parity", action="store_true",
+                        help="force openMotor-faithful mode (c* efficiency and "
+                             "discharge coefficient pinned to 1.0)")
+
+    _burnback_arguments(sub.add_parser("burnback", help="Phase 1 level-set harness"))
+    args = parser.parse_args()
+
+    if args.command == "sim0d":
+        raise SystemExit(run_sim0d(args))
+
+    levelset.numba_warmup()
+    run(args)
+
+
+def _burnback_arguments(parser):
     parser.add_argument("--shape", choices=["bates", "star"], default="bates")
     parser.add_argument("--ignition-height-pct", type=float, default=0.0,
                          help="axial ignition seed location, 0-100 percent of length")
@@ -101,10 +161,6 @@ def main():
                          help="output directory for phi snapshots (defaults to "
                               "<project>/outputs/phase1, resolved relative to the "
                               "package so it is independent of the launch directory)")
-    args = parser.parse_args()
-
-    levelset.numba_warmup()
-    run(args)
 
 
 if __name__ == "__main__":

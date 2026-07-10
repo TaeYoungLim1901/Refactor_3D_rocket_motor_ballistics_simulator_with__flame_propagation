@@ -4,7 +4,14 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: **Step 4.2** (Phase 0~3, 4.1, 3.3 완료)
+## ▶ 다음에 할 일: **Step 4.2** (Phase 0~3, 4.1, 3.3 완료·확인됨)
+
+> **골든과 GUI는 서로 다른 추진제를 쓴다.** `tests/baseline_cases.py`는 `propellant=`를 넘기지 않아
+> `SimulationState`의 기본값인 **KNSB (legacy)**로 돌고, GUI 기본 콤보는 Step 1.4 이후 **Nakka - KNSB**다.
+> 같은 기준 BATES(+igniter, 1 mm)에서 총역적 **616.5 N·s(legacy)** vs **582.4 N·s(Nakka)** — 대부분 밀도
+> 1841→1750. 골든 수치를 GUI 기대치로 인용하지 말 것.
+> 또한 GUI 기본 점화는 partial(화염전파)이라 `ab[0] ≈ 1.3e-5 m²`로 사실상 0이다. Ab(0) 관련 변경은
+> GUI 화면으로 확인되지 않는다 — `full_core` 점화나 테스트로 봐야 한다.
 
 4.2를 시작하기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 — 특히
 `burnout_web_thres = 2.54e-5`, 종료는 피크 추력의 0.1%, 첫 샘플 `force = 0`,
@@ -32,7 +39,7 @@ Step 3.3은 **USER 게이트 대기** (GUI 확인).
 | 2.2 | fileio/ric.py (.ric 왕복) | M | headless | ✅ | cfbadd0 |
 | 3.1 | openMotor 비교 하니스 + 골든 10종 + notes | L | headless | ✅ | |
 | 3.2 | R_UNIVERSAL → 8314.462618 (물리 정정) | S | headless | ✅ | |
-| 3.3 | **3D 초기 SDF 결함 수정**: exact zero-set seed + skfmm 재거리화 | M | **USER** | ✅ 게이트 대기 |
+| 3.3 | **3D 초기 SDF 결함 수정**: exact zero-set seed + skfmm 재거리화 | M | **USER** | ✅ 확인됨 | 5b97147 |
 | 4.1 | regression2d.py + EndBurner 파라미터 | L | headless | ✅ | |
 | 4.2 | sim0d.py quasi-steady + CLI + BATES 패리티 | L | headless | ⬜ **← 여기** | |
 | 4.3 | multi-grain 패리티 10종 + massFlux 체인 | M | headless | ⬜ | |
@@ -450,11 +457,38 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   $\sin^2\alpha$와 일치). 나머지 그레인은 전부 1e-11. **고치면 패리티가 깨지므로 그대로 두고 문서화**했다.
   핀 클론 대조: Conical의 Ab/V/webLeft가 4가지 inhibitedEnds 전부에서 **3e-16** 이내 일치,
   EndBurner는 정확 일치, Rod&Tube는 2.3e-16. Gate: headless.
-- **4.2 (L)** `sim0d.py` quasi-steady (D2 의미론) + CLI 서브커맨드(`sim0d <file> -o out.csv`) + BATES 패리티.
-  추력은 `ballistics._update_thrust`의 손실 체인을 `nozzle.adjusted_cf(...)` 공용 함수로 추출해 **양쪽이 공유**
-  (ballistics 쪽 비트 동일 확인). 노즐 침식 $dD/dt=2(e_c P_c - s_c/P_c)$ 지원. 설계 검사(alerts) 사전/사후 실행.
-  채널: time,kn,pressure,force,mass_i,massFlow,massFlux_i,web_i,regression_i,exitPressure,dThroat.
-  패리티(공통 시간축 리샘플): BATES 계열 |Pc| 최대 0.5%, 총역적 0.5%, 연소시간 1 스텝 이내. Gate: headless.
+- **4.2 (L, 완료)** `sim0d.py` quasi-steady (D2 의미론) + CLI 서브커맨드(`sim0d <file> -o out.csv`,
+  `--parity`) + BATES 패리티. 손실 체인을 `nozzle.adjusted_cf(...)`로 추출해 3D/0D가 **공유**
+  (`ballistics` 비트 동일 확인). 노즐 침식 $dD/dt=2(e_c P_c - s_c/P_c)$ 지원. 설계 검사 사전/사후 실행.
+  채널: time,kn,pressure,force,exitPressure,dThroat + 그레인별 mass,massFlow,massFlux,regression,web.
+  `propellant.pressure_from_kn`이 챔버 폐합의 **단일 구현**(골든 테스트도 이걸 검증한다).
+  `regression2d`에 `peak_mass_flux` 추가 — 핀 클론의 `getPeakMassFlux` 대비 BATES/Rod&Tube **≤5e-15**,
+  Conical/EndBurner **정확 일치**.
+
+  **실측 패리티** (해석 형상 6종, 공통 시간축 불필요 — 샘플 수가 정확히 같다):
+
+  | case | 샘플 | max\|ΔPc\|/Pc_peak | max\|ΔF\|/F_peak | Δ총역적 | Δt_b |
+  |---|---|---|---|---|---|
+  | bates_single | 67/67 | 8.5e-16 | 7.1e-16 | −2.2e-16 | 0 |
+  | bates_stack3 | 67/67 | 1.1e-15 | 1.1e-15 | 0 | 0 |
+  | bates_inhibited_both | 82/82 | 4.4e-16 | 3.8e-16 | +2.2e-16 | 0 |
+  | bates_kndx_tab_crossing | 41/41 | 1.3e-15 | 1.2e-15 | +2.2e-16 | 0 |
+  | rodtube | 39/39 | 1.0e-15 | 6.3e-16 | −6.7e-16 | 0 |
+  | endburner | 316/316 | 2.6e-16 | 4.3e-16 | +3.8e-15 | 0 |
+
+  계획 허용치(0.5% / 0.5% / 1스텝)를 **13자릿수** 넘겨 만족한다. 공식이 아니라 **이산화까지** 복제했기 때문이다.
+  (openMotor 자신의 반올림 CSV(소수 5자리)가 아니라 전정밀도 골든을 쓴 것이 여기서 값을 한다.)
+
+  **의도적 이탈 2건 (보고 전용, 압력·추력·후퇴에 무영향)**:
+  ① openMotor의 `mass` 채널은 `regression`보다 **한 스텝 늦다**(`rho*V(reg[k-1])`를 샘플 k에 기록).
+  우리는 `rho*V(reg[k])`를 기록하므로 `massFlow`/`massFlux`도 지연이 없다. 챔버 폐합이 질량을 전혀 읽지 않으므로
+  Kn/Pc/F/regression/web은 영향 없음. 골든의 mass 열과 비교하려면 **한 샘플 시프트**할 것
+  (`test_openmotors_mass_channel_lags_ours_by_exactly_one_sample`가 고정).
+  ② `machNumber` 채널 없음(openMotor는 그레인·스텝마다 Newton 반복으로 구해 경고만 낸다).
+
+  **map 형상(star/finocyl/moon/C)은 4.3으로**: 반올림 수준에 도달할 수 없고, 도달해서도 안 된다 —
+  우리 regression map은 정확한 포트 경계에서 skfmm을 시작하고 openMotor는 불리언 픽셀 마스크에서 시작한다.
+  Gate: headless.
 - **4.3 (M)** multi-grain 패리티 전체 10종 + per-grain massFlux 체인(상류 누적/포트 면적).
   허용오차(맵 형상): Pc RMS 2%, 피크 2%, 역적 1.5%, 연소시간 3%. 실측치를 `docs/parity_report.md`에 기록. Gate: headless.
 - **4.4 (M)** 0D transient-ODE 변형(`engine="0d_ode"`): 기존 ODE 재사용, igniter 소스항+시드압, 고정 dt, blowdown.

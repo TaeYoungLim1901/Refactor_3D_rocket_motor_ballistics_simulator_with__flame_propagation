@@ -135,6 +135,43 @@ class Propellant:
         return self.get_tab(pressure).burn_rate(pressure)
 
 
+def pressure_from_kn(propellant, kn, cstar_eff=1.0, cd=1.0):
+    """Steady-state chamber pressure at a given Kn = A_b / A_t.
+
+    Equating generation to nozzle outflow, rho_p A_b a P^n = C_d P A_t / (eta c*):
+
+        P_c = (K_n rho_p a eta c*_ideal / C_d)^(1 / (1 - n))
+
+    which is openMotor's `Propellant.getPressureFromKn` at eta = C_d = 1. Every
+    tab is solved and the one whose own answer falls inside its own pressure
+    interval wins -- a self-consistent choice, not a lookup on some other
+    pressure. The lowest and highest tabs are open on their outer sides, so a
+    motor running below or above the fitted range still gets an answer from the
+    nearest fit rather than none. If floating-point error leaves no tab
+    self-consistent, the one whose answer misses its own interval by the least
+    is used.
+    """
+    if kn <= 0.0:
+        return 0.0
+    lowest = min(tab.min_pressure for tab in propellant.tabs)
+    highest = max(tab.max_pressure for tab in propellant.tabs)
+
+    nearest_error, nearest_pressure = math.inf, 0.0
+    for tab in propellant.tabs:
+        pressure = (kn * propellant.density * tab.a * cstar_eff * tab.c_star_ideal
+                    / cd) ** (1.0 / (1.0 - tab.n))
+        if tab.min_pressure == lowest and pressure < tab.max_pressure:
+            return pressure
+        if tab.max_pressure == highest and tab.min_pressure < pressure:
+            return pressure
+        if tab.min_pressure < pressure < tab.max_pressure:
+            return pressure
+        error = min(abs(tab.min_pressure - pressure), abs(pressure - tab.max_pressure))
+        if error < nearest_error:
+            nearest_error, nearest_pressure = error, pressure
+    return nearest_pressure
+
+
 def _nakka(name, density, ranges, k, t, m):
     """Nakka's piecewise curve fits share (k, t, m) across every tab; only
     (a, n) change with pressure."""

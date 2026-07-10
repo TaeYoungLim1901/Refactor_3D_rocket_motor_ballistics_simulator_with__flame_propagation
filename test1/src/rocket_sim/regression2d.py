@@ -89,6 +89,7 @@ class PerforatedRegression:
         raise NotImplementedError
 
     def regressed_length(self, web):
+        """Clamped at zero: a negative length would make A_b and V negative."""
         return max(self.length - self.exposed_faces * web, 0.0)
 
     def burning_area(self, web):
@@ -102,10 +103,50 @@ class PerforatedRegression:
         return math.pi * self.outer_radius**2 - self.face_area(web)
 
     def web_left(self, web):
+        """How far this grain still has to regress. Goes NEGATIVE on the step
+        that overshoots burnout, and must: the burnout test is
+        `web_left > burnout_web_thres`, and openMotor records the negative value
+        in its `web` channel. Clamping it here would silently change which step
+        a grain stops regressing on. Note this uses the UNCLAMPED length, unlike
+        `regressed_length`.
+        """
         wall_left = self.wall_web - web
         if self.exposed_faces == 0:
             return wall_left
-        return min(self.regressed_length(web), wall_left)
+        return min(self.length - self.exposed_faces * web, wall_left)
+
+    def end_positions(self, web):
+        """(forward, aft) faces, measured from the unburned grain's top."""
+        if self.inhibited_ends == "Neither":
+            return web, self.length - web
+        if self.inhibited_ends == "Top":
+            return 0.0, self.length - web
+        if self.inhibited_ends == "Bottom":
+            return web, self.length
+        return 0.0, self.length
+
+    def peak_mass_flux(self, mass_in, timestep, web, d_web, density):
+        """Mass flux at the aft end of the port, kg/(m^2*s).
+
+        The gas crossing the aft face is what came in from the grains upstream,
+        plus what this grain generated over the step: the forward face's sweep
+        (unless inhibited) and the core's radial sweep along the counted length.
+        openMotor evaluates it here because that is where the port is smallest
+        and the flow fastest (PerforatedGrain.getMassFlux at getEndPositions[1]).
+        """
+        forward, aft = self.end_positions(web)
+        if self.inhibited_ends in ("Top", "Both"):
+            face_sweep = 0.0
+            counted_core_length = aft
+        else:
+            face_sweep = self.face_area(web + d_web) * d_web * density
+            counted_core_length = aft - (forward + d_web)
+
+        core_sweep = density * counted_core_length * (
+            self.port_area(web + d_web) - self.port_area(web))
+
+        mass_flow = mass_in + (face_sweep + core_sweep) / timestep
+        return mass_flow / self.port_area(web + d_web)
 
 
 class BatesRegression(PerforatedRegression):
@@ -217,6 +258,7 @@ class EndBurnerRegression:
         self.inhibited_ends = "Neither"
 
     def regressed_length(self, web):
+        """Clamped at zero, so the volume never goes negative."""
         return max(self.length - web, 0.0)
 
     def face_area(self, web):
@@ -231,8 +273,16 @@ class EndBurnerRegression:
     def port_area(self, web):
         return None
 
+    def peak_mass_flux(self, mass_in, timestep, web, d_web, density):
+        """Zero: there is no port for gas to accelerate through. openMotor's
+        EndBurningGrain.getMassFlux returns 0 outright, and a downstream grain
+        would see this grain's output as `mass_in`, not as a flux."""
+        return 0.0
+
     def web_left(self, web):
-        return self.regressed_length(web)
+        """Unclamped, like the perforated grains: the last step overshoots and
+        openMotor reports the negative remainder."""
+        return self.length - web
 
 
 class ConicalRegression:
@@ -340,6 +390,45 @@ class ConicalRegression:
         if self.inhibited_ends == "Both":
             return wall_left
         return min(wall_left, length)
+
+    @staticmethod
+    def _split(forward, aft, length, position):
+        """The forward piece of a frustum cut at `position` from its forward
+        face, as (forward radius, radius at the cut, length)."""
+        cut = forward + (aft - forward) * (position / length)
+        return forward, cut, position
+
+    @staticmethod
+    def _frustum_volume(forward, aft, length):
+        return math.pi * (length / 3.0) * (forward**2 + forward * aft + aft**2)
+
+    def _mass_flux_at(self, mass_in, timestep, web, d_web, position, density):
+        unstepped = self._frustum(web)
+        stepped = self._frustum(web + d_web)
+        aft_open = self.inhibited_ends in ("Neither", "Top")
+        forward_open = self.inhibited_ends in ("Neither", "Bottom")
+
+        if position > d_web:
+            before = self._split(*unstepped, position - d_web * aft_open)
+            after = self._split(*stepped, stepped[2])
+        else:
+            before = self._split(*unstepped, position + d_web * forward_open)
+            after = self._split(*stepped, position)
+
+        def propellant_volume(piece):
+            return math.pi * self.outer_radius**2 * piece[2] - self._frustum_volume(*piece)
+
+        mass_flow = mass_in + (propellant_volume(before)
+                               - propellant_volume(after)) * density / timestep
+        return mass_flow / (math.pi * after[1] ** 2)
+
+    def peak_mass_flux(self, mass_in, timestep, web, d_web, density):
+        """A conical port narrows toward one end, so the tightest section is not
+        always the aft one: openMotor evaluates both ends and takes the larger.
+        """
+        length = self._frustum(web)[2]
+        return max(self._mass_flux_at(mass_in, timestep, web, d_web, 0.0, density),
+                   self._mass_flux_at(mass_in, timestep, web, d_web, length, density))
 
 
 _ANALYTIC = {"bates": BatesRegression, "rodtube": RodTubeRegression,

@@ -178,6 +178,28 @@ radial distance and stays bit-identical), and `regression2d.GrainRegressionMap`.
 `sdf_from_mask_2d` survives only for `core_boundary_polylines`, a display path.
 Never seed a level set from it.
 
+## 0D engine (sim0d.py)
+- `run_0d(MotorConfig)` is openMotor's simulation loop, reimplemented from the
+  transcript in `docs/openmotor_notes.md` section 3. It has no chamber ODE and
+  no free volume: Kn fixes Pc algebraically via `propellant.pressure_from_kn`.
+- Parity with openMotor on the closed-form grains is **round-off** (~1e-15 on
+  Pc, thrust, Kn, regression; identical sample counts). That was bought by
+  copying the discretization, not the formulas: previous-step pressure drives
+  regression, `force[0] = 0`, the throat erodes *after* the force that ignored
+  it. If you "clean up" any of those, parity dies. `tests/test_sim0d_parity.py`
+  will tell you immediately.
+- Two deliberate departures, both reporting-only. openMotor's `mass` channel
+  lags its `regression` by one sample; ours does not, so `massFlow`/`massFlux`
+  differ too. Nothing in the closure reads a mass, so Pc/F/Kn are untouched —
+  compare mass columns against the goldens shifted by one. And there is no
+  `machNumber` channel (openMotor computes it only to raise a warning).
+- `nozzle.adjusted_cf` is shared with `ballistics._update_thrust`. Changing it
+  moves the 3D goldens. It must stay bit-identical to the inline chain it
+  replaced.
+- `pressure_from_kn` lives in `propellant.py` because openMotor puts it on the
+  propellant and because `tests/test_openmotor_goldens.py` validates it against
+  openMotor's own Kn/pressure columns without running either simulator.
+
 ## 0D regression (regression2d.py)
 - `regression_for(shape, params, inhibited_ends)` returns the closed form for
   bates/rodtube/conical/endburner and a 2D skfmm map otherwise. `A_b`, `V` and
@@ -186,6 +208,10 @@ Never seed a level set from it.
   it to 1e-11 EXCEPT conical, which inherits an openMotor small-angle
   approximation and is off by sin^2(alpha). That is deliberate — see
   `docs/openmotor_notes.md`. Do not "fix" it without a parity decision.
+- `peak_mass_flux` is evaluated at the aft face (the tightest section) for
+  perforated grains, at BOTH ends for conical (its port narrows the other way),
+  and is identically zero for an end burner. Verified against the pinned clone
+  to 5e-15 or exactly.
 - `endburner` is 0D-only (`motor.ZERO_D_ONLY_SHAPES`): no port, no
   cross-section, and `build_grain_sdf` raises for it. openMotor gives it no
   `inhibitedEnds`, so neither do we, and it must be the forward-most grain.

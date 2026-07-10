@@ -259,7 +259,11 @@ $$C_{f,adj} = \eta_{div}\,\eta_{throat}\,\eta_{nozzle}\,\big(\eta_{skin} C_{f,id
 - $A_b(w) = P_{core}(w)\,L_{reg}(w) + e\,A_{face}(w)$, $e$ = 노출 면 수 ∈ {0,1,2}.
 - $V(w) = A_{face}(w)\, L_{reg}(w)$, $A_{port}(w) = \frac{\pi}{4}D^2 - A_{face}(w)$.
 - `getWebLeft` $= \min(L_{reg}, w_{wall} - w)$, `Both`이면 $w_{wall} - w$만.
-  **web은 마지막 스텝에서 음수가 될 수 있다.**
+  **web은 마지막 스텝에서 음수가 된다** — 클램프하지 않는다. `EndBurningGrain`도 마찬가지
+  ($L - w$, 음수 허용). 연소종료 판정이 `web_left > burnout_web_thres`이므로, 여기서 0으로
+  클램프하면 **그레인이 후퇴를 멈추는 스텝이 조용히 바뀐다.**
+  (Step 4.2에서 실제로 밟은 함정: `endburner` 골든의 마지막 샘플 web은 $-2.2\times10^{-4}$ m다.
+  면적·체적을 계산하는 `regressed_length`는 반대로 **반드시** 0에서 클램프해야 한다 — 둘은 다른 양이다.)
 - `FmmGrain`: `mapDim` 픽셀 정사각 맵, `skfmm.distance(masked, dx=1/mapDim) * 2`.
   `faceArea`는 `savgol_filter(faceArea, 31, 5)`로 **평활한 뒤** `interp1d`로 보간
   한다 — 즉 $A_{face}$는 원시 픽셀 카운트가 아니다 (Phase 4.1 맵 비교 시 주의).
@@ -336,15 +340,24 @@ G = \dot m / A_{port}(w + \Delta w)$$
 `bates_kndx_tab_crossing`은 KNDX 탭 3(5.93–8.50 MPa)과 탭 4(8.50–11.20 MPa)를
 가로지른다 — 탭 경계 통과 경로를 잠그는 유일한 케이스다.
 
-## 8. Phase 4가 이 문서에서 가져가야 할 것
+## 8. Phase 4가 이 문서에서 가져간 것 (Step 4.2에서 소진됨)
 
-1. `sim0d` quasi-steady는 §3의 순서를 그대로 따른다: 직전 압력으로 후퇴 →
-   burnout 마스크된 Ab → Kn → `getPressureFromKn` 자기무모순 탭 → Cf → 추력.
-2. `burnout_web_thres = 2.54e-5 m`, 종료는 **피크 추력의 0.1%**.
-3. 첫 샘플의 `force = 0`, `massFlow = 0`.
-4. `mass` 채널을 재현할 것이라면 **한 스텝 지연**까지 재현해야 한다. 우리 채널을
-   지연 없이 쓰기로 한다면, 패리티 비교에서 `mass`/`massFlow` 열은 **한 스텝
-   시프트해 비교**하거나 비교 대상에서 제외한다고 `parity_report.md`에 명시할 것.
-5. `FmmGrain.faceArea`는 savgol 평활을 거친다. 우리 EDT 맵(D1)이 이를 재현하지
-   않으므로 맵 형상의 허용오차(2%)에는 이 평활 차이가 포함되어 있다.
-6. `convAngle`은 무시해도 된다 (openMotor도 안 쓴다).
+1. ✅ `sim0d.run_0d`가 §3의 순서를 그대로 따른다: 직전 압력으로 후퇴 →
+   burnout 마스크된 Ab → Kn → `pressure_from_kn` 자기무모순 탭 → Cf → 추력.
+2. ✅ `burnout_web_thres = 2.54e-5 m`, 종료는 **피크 추력의 0.1%**.
+3. ✅ 첫 샘플의 `force = 0`.
+4. ✅ `mass` 채널의 **한 스텝 지연**은 재현하지 **않기로** 했다. 챔버 폐합이 질량을
+   전혀 읽지 않으므로 Kn/Pc/F/regression/web에는 영향이 없고, 알려진 보고 결함을
+   우리 도구에 이식할 이유가 없다. 골든의 `mass`/`massFlow`/`massFlux` 열과
+   비교할 때는 **한 샘플 시프트**한다
+   (`tests/test_sim0d_parity.py::test_openmotors_mass_channel_lags_ours_by_exactly_one_sample`).
+5. ⚠ `FmmGrain.faceArea`는 savgol 평활을 거친다. 우리 맵은 그러지 않는다.
+   맵 형상(star/finocyl/moon/C)의 4.3 허용오차에는 이 평활 차이 **와**, 우리가
+   정확한 포트 경계에서 skfmm을 시작하는 반면 openMotor는 불리언 픽셀 마스크에서
+   시작한다는 차이가 함께 들어간다. 후자는 w≈0에서 openMotor 쪽이 약 +5% 크다.
+   **맵 형상에서 반올림 수준의 일치는 기대해서도, 추구해서도 안 된다.**
+6. ✅ `convAngle`은 무시했다 (openMotor도 안 쓴다).
+
+**결과 (Step 4.2)**: 해석 형상 6종(BATES 3종 + KNDX 탭 통과 + Rod&Tube + End Burner)에서
+샘플 수·연소시간이 정확히 같고, Pc/추력/Kn/regression/web이 **반올림 오차(≈1e-15)** 내로 일치한다.
+공식이 아니라 이산화까지 복제한 결과다. `machNumber` 채널만 구현하지 않았다(경고 전용).
