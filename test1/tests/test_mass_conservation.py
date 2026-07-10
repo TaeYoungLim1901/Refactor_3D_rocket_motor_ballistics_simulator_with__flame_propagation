@@ -101,7 +101,7 @@ def test_generated_mass_matches_swept_volume_on_a_corner_free_core():
     phi = _cylinder_phi(grid)
     mask = geometry.compute_inhibited_mask(grid, "bates", _PARAMS)
     F = np.where(~mask, F0, 0.0)
-    r_burn = R - 2.0 * max(grid.dx, grid.dy)
+    r_burn = R      # compute_inhibited_mask freezes the case, from the OD out
     x2d, y2d = grid.meshgrid_2d()
     burnable = (x2d**2 + y2d**2) < r_burn**2
 
@@ -167,6 +167,34 @@ def test_smooth_solid_volume_resolves_a_sub_cell_front_shift():
     # solid shrinks by (core surface) * shift
     expected = 2.0 * math.pi * RC * grid.nz * grid.dz * shift
     assert v0 - v1 == pytest.approx(expected, rel=0.05)
+
+
+def test_inhibited_mask_freezes_the_case_not_the_propellant():
+    """It used to freeze two cells of propellant INSIDE the OD, inerting 14.5%
+    of the web at 1 mm and 20% at 1.4 mm -- so total impulse rose 20% as the
+    grid was refined instead of converging."""
+    grid = geometry.make_grid_isotropic(R, L, 1.0e-3)
+    mask = geometry.compute_inhibited_mask(grid, "bates", _PARAMS)
+    x2d, y2d = grid.meshgrid_2d()
+    r = np.hypot(x2d, y2d)
+    assert np.array_equal(mask[:, :, 0], r >= R)
+    # the outermost ring of propellant must still be free to burn
+    ring = (r < R) & (r > R - grid.dx)
+    assert ring.any()
+    assert not mask[:, :, 0][ring].any()
+
+
+def test_nearly_all_loaded_propellant_burns():
+    params = BatesGrainParams(outer_radius=R, core_radius=RC, length=L)
+    grid = geometry.make_grid_isotropic(R, L, 1.0e-3)
+    sim = SimulationState("bates", params, grid, 0.0,
+                          math.pi / 4.0 * 0.00618**2, 6.0, igniter_mass=3.0e-3)
+    while sim.t < 5.0 and sim.step(0.05):
+        pass
+    # loaded mass matches the analytic grain, and almost all of it burns
+    exact = math.pi * (R**2 - RC**2) * L * sim.rho_p
+    assert sim.m_prop == pytest.approx(exact, rel=0.02)
+    assert sim.mass_consumed / sim.m_prop > 0.95     # was 0.853
 
 
 def test_mass_balance_ratio_is_nan_before_anything_burns():

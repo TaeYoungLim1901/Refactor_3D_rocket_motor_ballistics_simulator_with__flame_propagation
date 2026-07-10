@@ -8,7 +8,7 @@
 - `levelset.reinitialize` must stay sub-cell accurate. Never reintroduce an
   EDT of the sign mask (see below).
 
-## Mass conservation (Steps 1.5 + 1.6) — two fixes, do not undo either
+## Mass conservation (Steps 1.5–1.7) — three fixes, do not undo any
 `SimulationState.mass_balance_ratio` = generated / consumed must stay within
 ~2% of 1: a motor cannot burn mass its grain does not contain. It is a real
 check — the numerator comes from a smoothed-Heaviside swept volume, the
@@ -31,8 +31,24 @@ now agrees with the model's own c*·Cf chain (135 s vs 134 s); it used to read
    see a front that moved a fraction of a cell). Ab is still measured — for Kn
    and the erosive quasi-1D profile — just not for the mass balance.
 
+3. **`compute_inhibited_mask` froze propellant, not the case.** It inhibited
+   `r >= outer_radius - 2*max(dx)`, so a two-cell annulus of grain never burned
+   — 14.5% of the web at 1 mm, 20% at 1.4 mm. Total impulse therefore *rose*
+   with grid refinement (481 → 577 N·s from 1.4 to 0.5 mm) instead of
+   converging, and the GUI's Delivered ISP (impulse / LOADED mass) read ~116 s
+   for KNSB. It now inhibits `r >= outer_radius`. Impulse converges to within
+   ±2% (601–626 N·s over the same range) and Delivered ISP reads 135.5 s.
+
 Never rescale `m_gen` by a fudge factor to make the ratio close; that hides
 whichever of the two measurements has drifted.
+
+**Two of these errors were cancelling.** The phantom Ab mass inflated impulse
+~+22%; the frozen propellant annulus cut it ~−15%. Fixing either one alone
+makes the answer look *worse*. If you touch one, re-check `mass_balance_ratio`,
+`mass_consumed / m_prop` (> 0.95), and Isp against `c* * Cf / g0` together.
+
+Known cosmetic issue (pre-existing, untouched): `stats_panel`'s `kn_init` is
+`ab[0]/At`, and with flame-spread ignition `ab[0]` is ~0, so it reads ~0.3.
 
 ## Conventions & invariants (violating these caused real bugs)
 - **φ > 0 = solid propellant** (positive-inside). Not the usual negative-inside.

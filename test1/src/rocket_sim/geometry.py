@@ -172,7 +172,18 @@ def make_grid_isotropic(outer_radius, length, voxel_size, radial_margin=1.15,
 
 def compute_inhibited_mask(grid, shape, params):
     """Boolean mask, True where a cell is *permanently* inhibited (frozen,
-    never burns): the case-bonded outer-diameter shell, and nothing else.
+    never burns): everything at or beyond the propellant outer diameter -- the
+    case-bonded wall -- and nothing else.
+
+    This used to freeze a two-cell-thick annulus *inside* the OD
+    (r >= outer_radius - 2*max(dx)). That propellant then never burned: 14.5%
+    of the web at the 1 mm default and 20% at 1.4 mm, so total impulse did not
+    converge under grid refinement (481 -> 577 N*s from 1.4 to 0.5 mm) and the
+    delivered ISP the GUI reports, which divides by the LOADED mass, read far
+    too low. phi is solid everywhere outside the core (build_2d_cross_section_
+    mask treats beyond-OD as inert case material), so freezing from the OD
+    outward stops the front exactly at the propellant surface. The frozen
+    region is still many cells thick -- the grid carries a 15% radial margin.
 
     The core void and both end faces (z=0, z=length) are never statically
     inhibited or statically exposed here -- whether they are *currently*
@@ -184,9 +195,7 @@ def compute_inhibited_mask(grid, shape, params):
     """
     x2d, y2d = grid.meshgrid_2d()
     r2d = np.sqrt(x2d**2 + y2d**2)
-    shell = 2.0 * max(grid.dx, grid.dy, grid.dz)
-
-    od_inhibited_2d = r2d >= (params.outer_radius - shell)
+    od_inhibited_2d = r2d >= params.outer_radius
     return np.broadcast_to(od_inhibited_2d[:, :, None], (grid.nx, grid.ny, grid.nz)).copy()
 
 
