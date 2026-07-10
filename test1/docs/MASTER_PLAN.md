@@ -4,24 +4,35 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
+## ▶ 다음에 할 일: **Step 3.1** (Phase 0/1/2 완료·사용자 확인됨)
+
+Phase 3.1은 §5의 해당 항목을 그대로 실행하되, 앞선 스텝에서 **이월된 세 가지**를 반드시 함께 처리한다:
+1. **MIT/RCS 추진제 16종**을 핀 클론의 `uilib/defaults.py`에서 **디스크로 직접 읽어** `propellant.py`에 전사
+   (웹 조사 2회가 밀도·T₀에서 불일치해 1.1에서 보류. Nakka 3종은 2회 일치하여 이미 반영됨).
+2. `motor.SimSettings.max_mass_flux`(현재 1406.5) 등 **config 기본값을 소스에서 확정** (조사 불일치: 1408.7).
+3. `fileio/ric.py`의 **속성명 매핑을 클론 소스로 재검증** (`_PROPERTY_MAPS`, `GRAIN_TYPE_NAMES`).
+   `docs/openmotor_notes.md`에 근거를 남기고, 틀린 이름은 같은 커밋에서 고칠 것.
+
+현재 상태: 테스트 **141개 통과**, `test1/` 작업 트리 클린, 골든 3종(`baseline_3d_bates{,_igniter,_erosive}.csv`).
+
 ## 상태 체크리스트
 
 | Step | 내용 | 크기 | 게이트 | 상태 | 커밋 |
 |---|---|---|---|---|---|
 | 0.1 | MASTER_PLAN 커밋 + CLAUDE.md 갱신 | S | headless | ✅ | 685459c |
-| 0.2 | pyyaml 설치 + requirements 핀 | S | headless | ✅ | (this) |
-| 0.3 | 3D 골든 베이스라인 자동화 | M | headless | ✅ | (this) — 68행 완주 ×2, 각 ~5 s, 절단 불필요 |
-| 0.4 | 복셀 캡 → 경고+동의 정책 (D11) | S | USER | ✅ 코드완료, GUI 확인 대기 | (this) — 96 B/cell 실측 |
-| 1.1 | propellant.py + 내장 라이브러리 | M | headless | ✅ | (this) — Nakka 3종+legacy; MIT/RCS는 3.1로 이월 |
-| 1.2 | 3D 스택 propellant 스레딩 (비트 동일) | M | headless | ✅ | (this) |
-| **1.5** | **질량보존 결함 수정 (서브셀 재초기화)** | **L** | **USER** | ✅ 1.21→1.11 | (this) |
+| 0.2 | pyyaml 설치 + requirements 핀 | S | headless | ✅ | f64d434 |
+| 0.3 | 3D 골든 베이스라인 자동화 | M | headless | ✅ | 2fe58d4 |
+| 0.4 | 복셀 캡 → 경고+동의 정책 (D11) | S | USER | ✅ 확인됨 | e24fd7d — 96 B/cell 실측 |
+| 1.1 | propellant.py + 내장 라이브러리 | M | headless | ✅ | 8ad646f — Nakka 3종+legacy; MIT/RCS는 3.1로 이월 |
+| 1.2 | 3D 스택 propellant 스레딩 (비트 동일) | M | headless | ✅ | f9907fa |
+| **1.5** | **질량보존 결함 수정 (서브셀 재초기화)** | **L** | **USER** | ✅ 1.21→1.11 | 1b33192 |
 | **1.6** | **체적 기반 m_gen** | **M** | **USER** | ✅ 1.11→0.983 | 9d9bf58 |
-| **1.7** | **inhibited mask를 OD로 (동결 추진제 제거)** | **S** | **USER** | ✅ 역적 수렴 | (this) |
-| 1.3 | erosive_enabled 기본 OFF (물리 변경) | S | USER | ✅ | (this) |
-| 1.4 | GUI 최소 노출 (추진제 콤보 + erosive 체크) | S | USER | ✅ Phase 1 완료 | (this) |
-| 2.1 | motor.py + alerts.py + fileio/rsim.py | M | headless | ✅ | (this) |
-| 2.2 | fileio/ric.py (.ric 왕복) | M | headless | ✅ | (this) |
-| 3.1 | openMotor 비교 하니스 + 골든 10종 + notes | L | headless | ⬜ | |
+| **1.7** | **inhibited mask를 OD로 (동결 추진제 제거)** | **S** | **USER** | ✅ 역적 수렴 | d4939a3 |
+| 1.3 | erosive_enabled 기본 OFF (물리 변경) | S | USER | ✅ 확인됨 | 2c71041 |
+| 1.4 | GUI 최소 노출 (추진제 콤보 + erosive 체크) | S | USER | ✅ Phase 1 완료 | ac8834c |
+| 2.1 | motor.py + alerts.py + fileio/rsim.py | M | headless | ✅ | cfbadd0 |
+| 2.2 | fileio/ric.py (.ric 왕복) | M | headless | ✅ | cfbadd0 |
+| 3.1 | openMotor 비교 하니스 + 골든 10종 + notes | L | headless | ⬜ **← 여기** | |
 | 4.1 | regression2d.py + EndBurner 파라미터 | L | headless | ⬜ | |
 | 4.2 | sim0d.py quasi-steady + CLI + BATES 패리티 | L | headless | ⬜ | |
 | 4.3 | multi-grain 패리티 10종 + massFlux 체인 | M | headless | ⬜ | |
@@ -337,7 +348,11 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   endburner 최전방 규칙, 정확한 속성명(→ ric.py 매핑 수정), EndBurner/Conical 공식.
   **필수 이월 작업**: `uilib/defaults.py`를 클론 디스크에서 직접 파싱해 MIT/RCS 16종 추진제를 `propellant.py`의
   `BUILTIN_PROPELLANTS`에 전사(웹 조사 값 불일치로 1.1에서 보류). 동시에 config 기본값(maxMassFlux 등 —
-  1406.5/1408.7 조사 불일치)도 소스에서 확정해 §4 스키마를 정정할 것. Gate: headless.
+  1406.5/1408.7 조사 불일치)도 소스에서 확정해 §4 스키마를 정정할 것.
+  `fileio/ric.py`의 `_PROPERTY_MAPS`/`GRAIN_TYPE_NAMES`도 클론 소스로 재검증(현재는 조사 기반 추정).
+  **주의**: `git clone`은 네트워크 접근이 필요하며 git은 PATH에 없다(§8의 절대경로 사용).
+  scikit-fmm은 이미 test1 venv에 있으므로(1.5), 하니스 venv는 motorlib 의존성(numpy/scipy/scikit-fmm/
+  scikit-image/pyyaml)만 필요하고 PyQt는 불필요하다(motorlib은 Qt-free — import로 확인할 것). Gate: headless.
 
 ### Phase 4 — 0D 엔진
 - **4.1 (L)** `regression2d.py` + `grain_shapes.EndBurnerGrainParams`(0D 전용):
