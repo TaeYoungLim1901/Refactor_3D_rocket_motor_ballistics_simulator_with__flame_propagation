@@ -30,7 +30,9 @@ def _core_wall_distance(grid, shape, params):
       upper bound near star valleys (as before -- unchanged).
     - mask-only shapes (cgrain/dgrain/rodtube/dxf): the 2D cross-section
       signed distance field (true nearest-boundary distance, works for any
-      port including multi-surface ones like rod-and-tube).
+      port including multi-surface ones like rod-and-tube). Step 3.3 moved
+      this off the boolean-mask EDT, whose zero set was quantized to the
+      grid, and onto the same exact-seed field the level set is built from.
     - conical: perpendicular distance to the cone wall, which varies with z.
 
     Returns (nx, ny) for the constant-cross-section shapes or (nx, ny, nz)
@@ -38,8 +40,7 @@ def _core_wall_distance(grid, shape, params):
     """
     x2d, y2d = grid.meshgrid_2d()
     if shape in grain_shapes.MASK_ONLY_SHAPES:
-        mask = grain_shapes.build_2d_cross_section_mask(shape, params, x2d, y2d)
-        phi2d = grain_shapes.sdf_from_mask_2d(mask, grid.dx, grid.dy)
+        phi2d = grain_shapes.core_sdf_2d(shape, params, x2d, y2d, grid.dx, grid.dy)
         return np.maximum(phi2d, 0.0)
     if shape == "conical":
         m = (params.aft_core_radius - params.forward_core_radius) / params.length

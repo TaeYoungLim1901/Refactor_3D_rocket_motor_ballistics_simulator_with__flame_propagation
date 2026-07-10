@@ -32,18 +32,17 @@ is that contour's length and the face area is the area beyond it.
 
 What matters is the SEED handed to skfmm, and this repeats the lesson of Step
 1.5. openMotor seeds a boolean core map, so its zero level set is a staircase
-of whole pixels and its A_b(0) runs about +5% high. Where a shape has an
-analytic core boundary r_core(theta) we instead seed `r - r_core(theta)`,
-whose zero set is the exact core wall; skfmm then reinitializes it to a true
-distance. On a BATES at map_dim=750 that is the difference between
+of whole pixels and its A_b(0) runs about +5% high. We seed
+`grain_shapes.core_zero_field_2d`, which vanishes exactly on the core wall for
+every shape -- `r - r_core(theta)` where that exists, an exact analytic field
+for the mask-only ports -- and let skfmm reinitialize it to a true distance. On
+a BATES at map_dim=750 that is the difference between
 
     seed = boolean mask   ->  P_core(0) is +3.1% high, +0.36% at w = 1 mm
-    seed = r - r_core     ->  P_core(0) is +0.015% high, -0.02% thereafter
+    seed = exact zero set ->  P_core(0) is +0.015% high, -0.02% thereafter
 
-Only MASK_ONLY_SHAPES (C, D, rod-tube, DXF) have no r_core(theta) and must
-fall back to the mask seed. Rod and tube is given a closed form instead, both
-because it has one and because openMotor computes it analytically too -- a map
-would put us 3% away from the reference at t=0 for no reason.
+Rod and tube is given a closed form anyway, because it has one and because
+openMotor computes it analytically too.
 
 Consequence for Phase 4 parity: on star / finocyl / moon / X core / C / D we
 are deliberately MORE accurate than openMotor near w=0, so the first samples
@@ -56,9 +55,7 @@ import numpy as np
 import skfmm
 from skimage.measure import find_contours
 
-from rocket_sim.grain_shapes import (
-    MASK_ONLY_SHAPES, build_2d_cross_section_mask, core_boundary_radius,
-    sdf_from_mask_2d)
+from rocket_sim.grain_shapes import core_zero_field_2d
 
 # openMotor's mapDim default. Also its floor: below this the contours are junk.
 DEFAULT_MAP_DIM = 750
@@ -178,26 +175,17 @@ class GrainRegressionMap(PerforatedRegression):
         x, y = np.meshgrid(centers, centers, indexing="ij")
 
         self._inside_od = np.hypot(x, y) <= radius
-        self.web_map = skfmm.distance(self._seed(params, x, y), dx=self.cell)
+        # `core_zero_field_2d` vanishes exactly on the core wall for every
+        # shape, including the mask-only ones; skfmm turns it into the web
+        # coordinate. Seeding from a boolean mask instead would quantize that
+        # zero set to whole pixels, which is where openMotor's +5% A_b(0)
+        # comes from.
+        seed = core_zero_field_2d(shape, params, x, y)
+        self.web_map = skfmm.distance(seed, dx=self.cell)
         self.wall_web = float(np.max(self.web_map[self._inside_od]))
 
         # Pixel radius of each cell center, for the OD cull on contours.
         self._center_index = (map_dim - 1) / 2.0
-
-    def _seed(self, params, x, y):
-        """A field whose zero set is the core wall, positive in propellant.
-
-        `r - r_core(theta)` is not a distance, but skfmm only needs the zero
-        set; it recovers the distance. The boolean-mask fallback quantizes that
-        zero set to pixel corners, which is where openMotor's +5% A_b(0) comes
-        from -- unavoidable for these shapes, since no r_core(theta) exists.
-        """
-        if self.shape in MASK_ONLY_SHAPES:
-            mask = build_2d_cross_section_mask(self.shape, params, x, y)
-            return sdf_from_mask_2d(mask, self.cell, self.cell)
-        radius = np.hypot(x, y)
-        theta = np.arctan2(y, x)
-        return radius - core_boundary_radius(self.shape, params, theta)
 
     def core_perimeter(self, web):
         if web >= self.wall_web:

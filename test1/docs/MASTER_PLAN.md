@@ -4,25 +4,14 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: **Step 4.2** (Phase 0~3 및 4.1 완료)
+## ▶ 다음에 할 일: **Step 4.2** (Phase 0~3, 4.1, 3.3 완료)
 
 4.2를 시작하기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 — 특히
 `burnout_web_thres = 2.54e-5`, 종료는 피크 추력의 0.1%, 첫 샘플 `force = 0`,
 `mass` 채널의 한 스텝 지연, `FmmGrain.faceArea`의 savgol 평활.
 
-**Step 4.1이 발견한 3D 결함 (Step 3.3으로 등록, 사용자 판단 대기)**:
-`grain_shapes.build_grain_sdf`가 초기 φ를 `sdf_from_mask_2d`(= **부호 마스크의 EDT**)로 만든다.
-이는 `rocket_sim/CLAUDE.md`가 `reinitialize`에 대해 금지한 바로 그 구성이다 — Step 1.5는
-재초기화만 고쳤고 **초기 조건은 그대로 남았다.** 결과: 등위면이 복셀 격자에 양자화되어
-marching cubes가 거친 면을 재고, **Ab(0)가 +2.8~+5.3% 과다이며 격자를 조밀하게 해도 수렴하지 않는다**
-(기준 BATES, 1.4/1.0/0.7/0.5 mm → +5.34 / +3.39 / +2.75 / +3.66 %).
-같은 marching cubes에 **해석적 SDF**를 주면 −0.36 / −0.31%로 수렴한다.
-Step 1.6 이후 m_gen은 체적 기반이라 **질량수지는 오염되지 않지만**, Ab는 여전히 Kn → Pc를 정한다.
-수정안: `regression2d`가 쓰는 것과 같은 씨앗(`r - r_core(θ)`) + skfmm. 3D 골든 재생성 필요.
-`tests/test_regression2d.py::test_the_3d_initial_sdf_still_inflates_burning_area`가 결함이
-**아직 존재함**을 고정한다 — 고치면 그 테스트가 깨지면서 이 항목을 강제로 갱신하게 된다.
-
-현재 상태: 테스트 **206개 통과**, 3D 골든 3종 + openMotor 골든 10종.
+현재 상태: 테스트 **229개 통과**, 3D 골든 3종(3.3에서 재생성) + openMotor 골든 10종.
+Step 3.3은 **USER 게이트 대기** (GUI 확인).
 
 ## 상태 체크리스트
 
@@ -43,7 +32,7 @@ Step 1.6 이후 m_gen은 체적 기반이라 **질량수지는 오염되지 않�
 | 2.2 | fileio/ric.py (.ric 왕복) | M | headless | ✅ | cfbadd0 |
 | 3.1 | openMotor 비교 하니스 + 골든 10종 + notes | L | headless | ✅ | |
 | 3.2 | R_UNIVERSAL → 8314.462618 (물리 정정) | S | headless | ✅ | |
-| 3.3 | **3D 초기 SDF 결함**: `build_grain_sdf`의 마스크 EDT → Ab(0) +3~5% 과다·미수렴 | M | **USER** | ⬜ 미착수 |
+| 3.3 | **3D 초기 SDF 결함 수정**: exact zero-set seed + skfmm 재거리화 | M | **USER** | ✅ 게이트 대기 |
 | 4.1 | regression2d.py + EndBurner 파라미터 | L | headless | ✅ | |
 | 4.2 | sim0d.py quasi-steady + CLI + BATES 패리티 | L | headless | ⬜ **← 여기** | |
 | 4.3 | multi-grain 패리티 10종 + massFlux 체인 | M | headless | ⬜ | |
@@ -387,6 +376,42 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   `reg[k]-reg[k-1] == dt·r(P[k-1])`를 상대오차 **1e-15** 이내로 확인한다 — 탭 데이터 전사, 탭 선택
   규칙, 직전-스텝-압력 규약을 한꺼번에 고정한다. 각 노즐 목은 피크 Pc가 추진제 탭 구간 안에 들도록
   크기를 잡았다(그러지 않으면 골든이 최근접 탭 **외삽**을 시험하게 된다).
+- **3.3 (M, 완료, 물리 변경 — USER 게이트)** **3D 초기 SDF 결함 수정.**
+  `build_grain_sdf`가 초기 φ를 `sdf_from_mask_2d`(= **부호 마스크의 EDT**)로 만들고 있었다.
+  `rocket_sim/CLAUDE.md`가 `reinitialize`에 대해 금지한 바로 그 구성 — Step 1.5는 재초기화만
+  고쳤고 **초기 조건은 남겨뒀다.** 등위면이 복셀 격자에 양자화되어 marching cubes가 계단을 재고,
+  **Ab(0)가 과다이며 격자를 조밀하게 해도 수렴하지 않았다.**
+
+  | 복셀 (기준 star) | 1.4 mm | 1.0 mm | 0.7 mm | 0.5 mm |
+  |---|---|---|---|---|
+  | 종전 (mask EDT) | +3.29% | +4.26% | +4.51% | +4.35% |
+  | 현행 (exact seed + skfmm) | −2.55% | −1.68% | −1.01% | **−0.65%** |
+
+  **수정**: `grain_shapes.core_zero_field_2d`(포트 경계에서 정확히 0이 되는 필드; r(θ) 형상은
+  `r - r_core(θ)`, 마스크 형상은 해석적 필드, 전부 `_port_mask_2d`와 동일하게 OD로 클리핑)
+  + `core_sdf_2d`(skfmm 재거리화). **재거리화는 선택이 아니다**: 전선은 `phi -= r*dt`로 전진하고
+  이는 |∇φ|=1인 곳에서만 정확히 r·dt만큼 움직이는데, `r - r_core(θ)`는 별 첨점에서 |∇φ|>1이다.
+  (raw seed의 Ab(0)가 오히려 조금 더 좋지만 — 0.5 mm에서 −0.56% vs −0.65% — 그건 **면적**을 재는
+  것이지 전선 **속도**가 아니다.)
+  호출부 3곳 통일: `build_grain_sdf`, `ignition._core_wall_distance`(마스크 형상만; r(θ) 분기는
+  반경 거리 그대로라 **비트 동일**), `regression2d.GrainRegressionMap`.
+  `sdf_from_mask_2d`는 `core_boundary_polylines`(표시 전용)에만 남는다.
+
+  **실측 편차** (코딩 전 선언치와 전부 일치):
+
+  | 골든 | peak Pc | peak F | 총역적 | 연소시간 | 스텝 |
+  |---|---|---|---|---|---|
+  | `baseline_3d_bates` | **−0.837%** | −0.875% | −0.207% | −0.364% | 75 → 73 |
+  | `..._igniter` | −0.020% | −0.021% | −0.235% | 0.000% | 73 |
+  | `..._erosive` | +0.022% | +0.023% | **+2.427%** | +1.790% | 69 |
+
+  압력 영향이 작은 이유: Step 1.6 이후 `m_gen`이 체적 기반이고, `mode="dynamic"`의 챔버 ODE는
+  `ab`를 **읽지 않는다**(`ab`는 `quasi_steady` 분기 전용). erosive만 큰 이유: `ab`/`pb_profile`이
+  quasi-1D 침식 항에 직접 들어간다. 결함은 **과도(transient)**이기도 하다 — 전선이 한 셀 전진하면
+  skfmm 재초기화가 거친 영집합을 매끄럽게 만든다(중반 Ab 오차 −0.008%).
+  **질량보존 3종 동반 확인**: `mass_balance_ratio` 6형상 0.983~1.021(종전 0.982~1.021, 실질 불변),
+  `mass_consumed/m_prop`는 기준 BATES에서 0.956 → **0.980** 개선, `m_prop`는 복셀 카운트라 불변.
+  star/finocyl의 0.92는 얇은 핀의 sliver 제거에서 오는 **기존** 값이다.
 - **3.2 (S, 완료, 물리 정정)** `propellant.R_UNIVERSAL`: 8314.0 → **8314.462618**.
   **효과 (Nakka/MIT/RCS 탭)**: `bates_single` 골든의 kn→pressure 폐합에서 최대 상대오차
   **5.851e-5 → 3.459e-16**. `test_openmotor_goldens.py`가 10종 전부를 rtol 1e-12로 고정.
@@ -407,17 +432,18 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   $A_b(w)=P_{core}(w)\max(L-e\,w,0)+e\,A_{face}(w)$, $V(w)=A_{face}(w)L_{reg}(w)$, dV/dw=−Ab 일관성.
   해석식: BATES / Rod&Tube / Conical / EndBurner. 나머지는 `GrainRegressionMap`(2D skfmm 거리맵).
   **핵심 설계 결정 — 씨앗(seed)**: openMotor는 불리언 코어맵을 씨앗으로 써서 등위면이 픽셀 계단이 되고
-  $A_b(0)$가 약 +5% 과다다. 우리는 `r_core(θ)`가 있는 형상에 **`r - r_core(θ)`**를 씨앗으로 주고 skfmm이
+  $A_b(0)$가 약 +5% 과다다. 우리는 포트 경계에서 정확히 0이 되는 필드를 씨앗으로 주고 skfmm이
   거리로 재초기화하게 한다(= Step 1.5의 2D판). 기준 BATES map_dim=750에서
-  $P_{core}(0)$: 마스크 씨앗 **+3.1%** vs 해석 씨앗 **+0.015%**.
-  `MASK_ONLY_SHAPES`(C/D/rodtube/dxf)만 마스크 씨앗으로 되돌아간다. Rod&Tube는 openMotor도 해석식이라
-  해석식을 준다(맵이면 t=0에서 이유 없이 3% 벌어진다).
+  $P_{core}(0)$: 마스크 씨앗 **+3.1%** vs 정확 씨앗 **+0.015%**.
+  (Step 3.3에서 이 씨앗을 `grain_shapes.core_zero_field_2d`로 승격해 마스크 형상까지 포함시키고,
+  3D 스택과 점화까지 같은 필드를 쓰게 했다.) Rod&Tube는 openMotor도 해석식이라 해석식을 준다.
   **귀결**: star/finocyl/moon/xcore/C/D에서 우리는 w≈0 근방에서 **openMotor보다 정확하다.**
   Phase 4.3의 첫 몇 샘플이 수렴하지 않는 것은 결함이 아니다.
   **실측**: 맵 vs 해석 BATES $A_b$ **≤0.011%** (계획 허용 0.5%). star 맵 $A_b(0)$는 자기 경계의
   구적(quadrature) 대비 **−0.000%**(map_dim 750).
-  **계획서의 수용 기준 하나를 교체함**: "star 맵 Ab(0) vs 3D 측정 2% 이내" → 불가능. 맵이 아니라
-  **3D 쪽이 +4.3% 틀렸다**(Step 3.3). 구적 대비 비교로 대체(더 강한 기준).
+  **계획서의 수용 기준 하나를 교체함**: "star 맵 Ab(0) vs 3D 측정 2% 이내" → 당시 불가능했다.
+  맵이 아니라 **3D 쪽이 +4.3% 틀렸기** 때문(→ Step 3.3에서 수정, 이제 둘이 1% 이내로 일치).
+  수용 기준은 구적(quadrature) 대비 비교로 대체했다(더 강한 기준).
   **openMotor Conical의 결함을 의도적으로 계승**: 원뿔벽이 수직으로 $w$ 후퇴하면 고정 $z$에서 반경은
   $w/\cos\alpha$ 증가해야 하는데 openMotor는 $w\cos\alpha$를 쓴다. 따라서 dV/dw+Ab가 $\sin^2\alpha$만큼
   어긋난다(반각 0.29°/1.15°/3.43°/6.84°/11.31° → 2.0e-5 / 3.0e-4 / 2.8e-3 / 1.2e-2 / 3.2e-2;
@@ -497,7 +523,8 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
 
 ## 6. 테스트·회귀 전략 요약
 1. 기존 55 테스트 전 커밋 그린.
-2. `test_3d_regression.py` 골든 비트 동일(rtol 1e-12); 재생성은 물리 변경 스텝(1.3, 1.4)만, 정량 근거 필수
+2. `test_3d_regression.py` 골든 비트 동일(rtol 1e-12); 재생성은 물리 변경 스텝(1.3~1.7, 3.2, 3.3)만, 정량 근거 필수.
+   **rtol 1e-12는 1 ulp 변화도 잡는다**(3.2 참조) — 골든 diff의 크기를 물리 변화의 크기로 읽지 말 것
    (7.1은 재생성 **금지** — 비트 동일이 수용 기준).
 3. `test_openmotor_parity.py`: 골든 10종, 해석 형상 0.5%/맵 형상 2% 급 허용오차(§5 Phase 4).
    openMotor 미설치 환경에서도 실행 가능(골든 커밋됨).

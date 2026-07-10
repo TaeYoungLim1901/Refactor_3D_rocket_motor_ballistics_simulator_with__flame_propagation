@@ -119,10 +119,9 @@ def _star_truth():
 
 def test_star_map_initial_burning_area_matches_analytic_quadrature():
     """MASTER_PLAN 4.1 acceptance. The plan asked for the star map's A_b(0) to
-    land within 2% of the 3D solver's marching cubes. It does not, and the map
-    is not what is wrong -- see the characterization test below. Quadrature on
-    the star's own boundary is the honest reference, and the map hits it to
-    0.03% at map_dim=375 and 0.004% at 750.
+    land within 2% of the 3D solver's marching cubes; quadrature on the star's
+    own boundary is the honest reference for both, and the map hits it to 0.03%
+    at map_dim=375 and 0.004% at 750.
     """
     perimeter, burning = _star_truth()
     mapped = GrainRegressionMap("star", _STAR)
@@ -130,33 +129,41 @@ def test_star_map_initial_burning_area_matches_analytic_quadrature():
     assert mapped.burning_area(0.0) == pytest.approx(burning, rel=1e-3)
 
 
-def test_the_3d_initial_sdf_still_inflates_burning_area():
-    """A KNOWN DEFECT of the 3D stack, pinned here so it cannot be forgotten.
-
-    `build_grain_sdf` seeds phi with `sdf_from_mask_2d`, an EDT of a boolean
-    mask -- the very construction `rocket_sim/CLAUDE.md` forbids for
-    `reinitialize`. Step 1.5 fixed reinitialization and left the initial
-    condition. The zero level set is therefore quantized to the voxel grid, and
-    marching cubes measures a jagged surface: A_b(0) reads +2.8% to +5.3% high
-    and does NOT converge as the grid is refined (1.4/1.0/0.7/0.5 mm on the
-    reference BATES: +5.34 / +3.39 / +2.75 / +3.66%). Handed an exact analytic
-    SDF instead, the same marching cubes returns -0.36% / -0.31% and converges.
-
-    Since Step 1.6 mass generation is volume-based, so this does not corrupt
-    the mass balance -- but A_b still sets Kn, and hence chamber pressure.
-
-    This test asserts the defect is STILL PRESENT. When it is fixed, this fails,
-    and MASTER_PLAN Step 3.3 must be marked done and the goldens regenerated.
-    """
-    _, truth = _star_truth()
-    grid = geometry.make_grid_isotropic(_STAR.outer_radius, _STAR.length, 0.5 * MM)
+def _solver_burning_area(voxel):
+    grid = geometry.make_grid_isotropic(_STAR.outer_radius, _STAR.length, voxel)
     x2d, y2d = grid.meshgrid_2d()
     phi = build_grain_sdf("star", _STAR, x2d, y2d, grid.z)
     inhibited = geometry.compute_inhibited_mask(grid, "star", _STAR)
-    solver_area = geometry.compute_burning_surface_area(
+    return geometry.compute_burning_surface_area(
         phi, grid.dx, grid.dy, grid.dz, inhibited_mask=inhibited)
 
-    assert solver_area / truth == pytest.approx(1.044, abs=0.01)
+
+def test_the_3d_initial_burning_area_converges_under_refinement(): #  Step 3.3
+    """The 3D initial condition used to be `sdf_from_mask_2d`, an EDT of a
+    boolean mask -- the construction `rocket_sim/CLAUDE.md` forbids for
+    `reinitialize`. Its zero set was quantized to the voxel grid, so marching
+    cubes measured a staircase: A_b(0) read +3.3/+4.3/+4.5/+4.4% at
+    1.4/1.0/0.7/0.5 mm. Not merely wrong -- NOT CONVERGENT, which is the part
+    that makes a solver untrustworthy.
+
+    `build_grain_sdf` now seeds `core_zero_field_2d` (exact zero set) and
+    redistances with skfmm. The error must shrink monotonically with the grid.
+    """
+    _, truth = _star_truth()
+    errors = [abs(_solver_burning_area(voxel) / truth - 1.0)
+              for voxel in (1.4 * MM, 1.0 * MM, 0.7 * MM, 0.5 * MM)]
+
+    assert errors == sorted(errors, reverse=True), errors   # monotone convergence
+    assert errors[-1] < 0.01                                # and it lands close
+
+
+def test_the_3d_solver_and_the_2d_map_now_agree_on_a_star():
+    """They share no code -- marching cubes on a 3D field, versus one level set
+    of a 2D distance map -- so agreeing to 1% is a real cross-check. Before
+    Step 3.3 they were 4.2% apart.
+    """
+    mapped = GrainRegressionMap("star", _STAR).burning_area(0.0)
+    assert _solver_burning_area(0.5 * MM) == pytest.approx(mapped, rel=1e-2)
 
 
 def test_inhibited_ends_change_the_burning_area_the_way_openmotor_says():

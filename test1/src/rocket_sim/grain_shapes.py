@@ -17,6 +17,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+import skfmm
 from scipy.ndimage import distance_transform_edt
 
 
@@ -549,10 +550,100 @@ def sdf_from_mask_2d(mask, dx, dy):
 
     mask: True = solid propellant
     Returns phi_2d: positive inside solid, negative in void/exterior.
+
+    The zero set of this field is quantized to the voxel grid, because a mask
+    cannot say where inside a cell the boundary lies. Do NOT use it to seed the
+    level set -- `core_sdf_2d` exists for that. It survives only for
+    `core_boundary_polylines`, which is a display path.
     """
     dist_inside = distance_transform_edt(mask, sampling=(dx, dy))
     dist_outside = distance_transform_edt(~mask, sampling=(dx, dy))
     return np.where(mask, dist_inside, -dist_outside)
+
+
+def _signed_polygon_distance(polygon, x, y):
+    """Exact distance to a closed polygon's boundary, positive outside it.
+
+    Segments are walked one at a time and reduced with `np.minimum`: a 750x750
+    regression map against a few hundred DXF segments would need gigabytes if
+    broadcast in one shot.
+    """
+    from matplotlib.path import Path
+
+    points = np.column_stack([x.ravel(), y.ravel()])
+    closest = np.full(points.shape[0], np.inf)
+    starts = polygon
+    ends = np.roll(polygon, -1, axis=0)
+    for start, end in zip(starts, ends):
+        edge = end - start
+        length_squared = float(edge @ edge)
+        if length_squared == 0.0:
+            offset = points - start
+        else:
+            travel = np.clip(((points - start) @ edge) / length_squared, 0.0, 1.0)
+            offset = points - (start + travel[:, None] * edge)
+        np.minimum(closest, np.hypot(offset[:, 0], offset[:, 1]), out=closest)
+
+    inside = Path(polygon).contains_points(points)
+    return np.where(inside, -closest, closest).reshape(x.shape)
+
+
+def core_zero_field_2d(shape, params, x, y):
+    """A field that is positive in the solid and whose ZERO SET is exactly the
+    initial port boundary -- no quantization to the grid.
+
+    It is not a distance function; `core_sdf_2d` turns it into one. What matters
+    here is only where it crosses zero, because that is the grain surface the
+    level set starts from and marching cubes measures.
+
+    Ports built from an intersection of convex conditions combine with `max`,
+    which reproduces the intersection's boundary exactly. Note that
+    `_port_mask_2d` clips its ports to the outer diameter, so the `r - R` term
+    is part of the port, not an afterthought: outside the OD the field is
+    positive, i.e. solid case material, exactly as the mask has always said.
+    """
+    radius = np.hypot(x, y)
+    if shape == "cgrain":
+        validate_cgrain_params(params)
+        return np.maximum.reduce([
+            params.slot_offset - x,
+            np.abs(y) - params.slot_width / 2.0,
+            radius - params.outer_radius])
+    if shape == "dgrain":
+        validate_dgrain_params(params)
+        return np.maximum(params.slot_offset - x, radius - params.outer_radius)
+    if shape == "rodtube":
+        validate_rodtube_params(params)
+        return np.maximum(params.rod_radius - radius, radius - params.core_radius)
+    if shape == "dxf":
+        validate_dxf_params(params)
+        return np.maximum(_signed_polygon_distance(params.polygon, x, y),
+                          radius - params.outer_radius)
+    # Everything else is star-shaped about the axis, so its port boundary is the
+    # graph of r_core(theta) and `r - r_core` vanishes on it exactly. Outside
+    # the OD this is positive (solid), matching the mask convention above.
+    return radius - core_boundary_radius(shape, params, np.arctan2(y, x))
+
+
+def core_sdf_2d(shape, params, x, y, dx, dy):
+    """The 2D cross-section signed distance field, positive in the solid.
+
+    Fast marching from the exact zero set of `core_zero_field_2d`. This is the
+    2D form of the Step 1.5 fix: seeding from a boolean mask snaps the interface
+    to cell boundaries, and marching cubes then measures a staircase -- A_b(0)
+    ran +3% to +5% high and did not converge under grid refinement (reference
+    star at 1.4/1.0/0.7/0.5 mm: +3.29/+4.26/+4.51/+4.35%). Seeding from the true
+    boundary converges: -2.55/-1.68/-1.01/-0.65%.
+
+    Redistancing is what makes the field a DISTANCE, and the level set needs
+    that, not just a correct zero set: the front is advanced by `phi -= r*dt`,
+    which moves the surface by exactly r*dt only where |grad phi| = 1.
+    `r - r_core(theta)` has |grad phi| > 1 near a star's sharp tips, so the raw
+    field would under-advance the front there. (Its A_b(0) is in fact a hair
+    better -- -0.56% vs -0.65% at 0.5 mm -- which measures the surface, not the
+    speed it moves at. Do not be tempted.)
+    """
+    return skfmm.distance(core_zero_field_2d(shape, params, x, y), dx=[dx, dy])
 
 
 def extrude_and_cap(phi_2d, length, z):
@@ -598,6 +689,5 @@ def build_grain_sdf(shape, params, x, y, z):
             "(motor.ZERO_D_ONLY_SHAPES)")
     if shape == "conical":
         return _conical_sdf(params, x, y, z)
-    mask_2d = build_2d_cross_section_mask(shape, params, x, y)
-    phi_2d = sdf_from_mask_2d(mask_2d, x[1, 0] - x[0, 0], y[0, 1] - y[0, 0])
+    phi_2d = core_sdf_2d(shape, params, x, y, x[1, 0] - x[0, 0], y[0, 1] - y[0, 0])
     return extrude_and_cap(phi_2d, params.length, z)

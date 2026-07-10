@@ -1,8 +1,8 @@
 """Invariants for the G2 mask-only grain shapes: cgrain, dgrain, rodtube.
 
-These ports are not star-shaped about the motor axis, so they bypass
-r(theta) entirely: the 2D solid mask is built directly and the EDT
-reconstructs the SDF. Flame-spread (partial) ignition must be rejected.
+These ports are not star-shaped about the motor axis, so they bypass r(theta)
+entirely: the 2D solid mask is built directly. The level set is NOT seeded from
+that mask -- see `grain_shapes.core_zero_field_2d` and tests/test_core_sdf.py.
 """
 
 import math

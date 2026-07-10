@@ -45,7 +45,11 @@ whichever of the two measurements has drifted.
 **Two of these errors were cancelling.** The phantom Ab mass inflated impulse
 ~+22%; the frozen propellant annulus cut it ~−15%. Fixing either one alone
 makes the answer look *worse*. If you touch one, re-check `mass_balance_ratio`,
-`mass_consumed / m_prop` (> 0.95), and Isp against `c* * Cf / g0` together.
+`mass_consumed / m_prop`, and Isp against `c* * Cf / g0` together.
+The `> 0.95` figure holds for the reference BATES (0.980). Star and finocyl sit
+near 0.92 at 1 mm voxels — pre-existing, from sliver removal on thin fins, not
+a mass leak. Compare a shape against itself before and after, never against
+BATES.
 
 Known cosmetic issue (pre-existing, untouched): `stats_panel`'s `kn_init` is
 `ab[0]/At`, and with flame-spread ignition `ab[0]` is ~0, so it reads ~0.3.
@@ -142,24 +146,37 @@ Known cosmetic issue (pre-existing, untouched): `stats_panel`'s `kn_init` is
   burn minus a ~150 MB process baseline, measured at 1.2/0.9/0.75 mm voxels
   (84.9/88.7/89.6 B/cell). Re-measure it if the solver's array set changes.
 
-## Open defect: the 3D initial condition is still an EDT of a sign mask
-`build_grain_sdf` seeds phi with `sdf_from_mask_2d` for every shape except
-conical. That is the construction fixed #1 above forbids — Step 1.5 replaced it
-inside `reinitialize` and left the *initial condition* alone. The phi=0 surface
-is therefore quantized to the voxel grid, and marching cubes measures a jagged
-version of it: `A_b(0)` reads **+2.8% to +5.3% high and does not converge**
-(reference BATES at 1.4/1.0/0.7/0.5 mm: +5.34/+3.39/+2.75/+3.66%). Given an
-exact analytic SDF the same marching cubes returns −0.36%/−0.31% and converges.
-Since Step 1.6 `m_gen` is volume-based, so the mass balance is unharmed — but
-`A_b` still sets Kn, and Kn sets Pc.
+## The initial condition was an EDT of a sign mask too (Step 3.3)
+The same defect as mass-conservation fix 1, one function away, and it survived
+Step 1.5:
+`build_grain_sdf` seeded phi with `sdf_from_mask_2d`. A mask cannot say where
+inside a cell the boundary lies, so phi=0 was quantized to the voxel grid and
+marching cubes measured a staircase. `A_b(0)` read **+3% to +5% high and did not
+converge** (reference star at 1.4/1.0/0.7/0.5 mm: +3.29/+4.26/+4.51/+4.35%).
+Non-convergence, not the size of the error, is what made it untrustworthy.
 
-The fix is the one `regression2d.GrainRegressionMap` already uses: seed
-`r - core_boundary_radius(theta)` (exact zero set) and let `skfmm.distance`
-reinitialize. It changes 3D physics and regenerates the goldens, so it is
-MASTER_PLAN Step 3.3, gated on the user.
-`tests/test_regression2d.py::test_the_3d_initial_sdf_still_inflates_burning_area`
-asserts the defect is still present; when you fix it, that test fails on
-purpose.
+Now `grain_shapes.core_zero_field_2d` places the zero set on the true port
+boundary analytically — `r - r_core(theta)`, or an exact field for the
+mask-only ports, all clipped to the OD exactly as `_port_mask_2d` does — and
+`core_sdf_2d` fast-marches it into a distance. Errors: −2.55/−1.68/−1.01/−0.65%,
+monotone. **Redistancing is not optional**: the front advances by `phi -= r*dt`,
+which moves the surface by r*dt only where |grad phi| = 1, and
+`r - r_core(theta)` has |grad phi| > 1 at a star's tips. (The raw seed's
+`A_b(0)` is slightly *better*; that measures the surface, not the speed it moves
+at. Don't be tempted.)
+
+Effect was small because `m_gen` is volume-based (fix #2) and the dynamic-mode
+ODE never reads `ab` — only `quasi_steady` does. Goldens moved: peak Pc −0.84% /
+−0.02% / +0.02%, impulse −0.21% / −0.24% / **+2.43%** (bates / igniter /
+erosive). The erosive case is large because `ab` and `pb_profile` feed the
+quasi-1D term directly. `mass_consumed/m_prop` on the reference BATES improved
+0.956 → 0.980; `m_prop` is a voxel count and did not move.
+
+Three callers share the one field: `build_grain_sdf`,
+`ignition._core_wall_distance` (mask shapes only — the r(theta) branch keeps its
+radial distance and stays bit-identical), and `regression2d.GrainRegressionMap`.
+`sdf_from_mask_2d` survives only for `core_boundary_polylines`, a display path.
+Never seed a level set from it.
 
 ## 0D regression (regression2d.py)
 - `regression_for(shape, params, inhibited_ends)` returns the closed form for
