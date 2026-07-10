@@ -92,8 +92,12 @@ def load_motor(path):
 
 def run_sim0d(args):
     config = load_motor(args.motor)
+    if args.engine:
+        config.rsim.engine = args.engine
     if args.parity:
-        # What a .ric import already does: reproduce openMotor exactly.
+        # What a .ric import already does: reproduce openMotor exactly. Only the
+        # quasi-steady closure can: 0d_ode keeps the rho_c*dVc/dt term openMotor
+        # drops, and lands 1-3% below it at the plateau.
         config.rsim.engine = "0d_qs"
         config.rsim.cstar_eff = 1.0
         config.rsim.cd = 1.0
@@ -122,6 +126,8 @@ def main():
     zero_d = sub.add_parser("sim0d", help="run the 0D engine on a motor document")
     zero_d.add_argument("motor", help="path to a .rsim or .ric motor file")
     zero_d.add_argument("-o", "--out", help="write the channel table here as CSV")
+    zero_d.add_argument("--engine", choices=("0d_qs", "0d_ode"),
+                        help="override the document's engine")
     zero_d.add_argument("--parity", action="store_true",
                         help="force openMotor-faithful mode (c* efficiency and "
                              "discharge coefficient pinned to 1.0)")

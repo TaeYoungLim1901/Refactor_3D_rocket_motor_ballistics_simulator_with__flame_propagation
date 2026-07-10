@@ -1,4 +1,14 @@
-"""The 0D (lumped-chamber) engine: openMotor's simulation, reimplemented.
+"""The 0D (lumped-chamber) engines.
+
+Two of them, sharing every line except the chamber closure, selected by
+`rsim.engine`:
+
+  * `"0d_qs"` -- openMotor's simulation, reimplemented. Quasi-steady.
+  * `"0d_ode"` -- the transient chamber mass balance (`_TransientChamber`),
+    which adds a startup transient, the igniter's mass source and a blowdown
+    tail, and which deliberately does NOT reproduce openMotor at the plateau.
+
+Everything below describes the quasi-steady engine unless it says otherwise.
 
 There is no chamber ODE here and no free volume. Every step, the burning area
 of each grain fixes Kn = A_b / A_t, Kn fixes the chamber pressure algebraically
@@ -40,7 +50,7 @@ default to the motor document's values and a `.ric` import pins them to 1.0, so
 import math
 from dataclasses import dataclass, field
 
-from rocket_sim import nozzle
+from rocket_sim import ballistics, nozzle
 from rocket_sim.alerts import AlertKind, AlertLevel, SimAlert, has_errors
 from rocket_sim.propellant import pressure_from_kn
 from rocket_sim.regression2d import regression_for
@@ -115,6 +125,83 @@ def _exit_pressure(gamma, chamber_pressure, expansion_ratio, cache):
     return cache[gamma] * chamber_pressure
 
 
+class _TransientChamber:
+    """The lumped chamber of `engine="0d_ode"`: mass conservation over a gas
+    volume that GROWS as the burning surface recedes.
+
+        d(rho_c * Vc)/dt = m_gen + m_ig - m_out
+        Pc = rho_c * R * T0            m_out = Cd * Pc * At / c*
+        dVc/dt = m_gen / rho_p         (the solid the front vacated)
+
+    Expanding the product gives the generation term Sutton writes:
+
+        Vc * drho_c/dt = (rho_p - rho_c) * Ab * r  +  m_ig - m_out
+
+    `propellant.pressure_from_kn` -- openMotor's closure, and therefore the
+    quasi-steady engine's -- solves rho_p * Ab * r = m_out instead, dropping the
+    `- rho_c`. That is the standard rho_p >> rho_c simplification. It is worth
+    rho_c / rho_p ~ 1% of the mass source, and Pc ~ Kn^(1/(1-n)) amplifies it:
+
+        dP/P = -(rho_c / rho_p) / (1 - n)
+
+    On the reference BATES that is a peak Pc of -1.64% with KNSB (legacy),
+    n = 0.32, and -2.66% with Nakka KNSB, n = 0.52. So the two 0D engines
+    DISAGREE at the plateau, and must: `0d_qs` reproduces openMotor to round-off,
+    `0d_ode` conserves mass. Neither number is a tolerance to be tuned away.
+    Total impulse, meanwhile, moves by +0.05% -- both engines eject the loaded
+    propellant exactly once, and Cf hardly notices 2.7% of pressure.
+    docs/parity_report.md section 5 has the measurements.
+
+    Integration is `ballistics.integrate_ballistics_step`, shared with the 3D
+    engine. The 3D engine passes v_dot = 0 and is bit-identical to before.
+    """
+
+    def __init__(self, propellant, cstar_eff, cd, seed_pressure):
+        self.propellant = propellant
+        self.cstar_eff = cstar_eff
+        self.cd = cd
+        self.tab = None
+        self.rho_c = 0.0
+        self._adopt_tab(seed_pressure)
+        self.rho_c = seed_pressure / (self.r_gas * self.t0)
+
+    def _adopt_tab(self, pressure):
+        """Adopt the tab covering `pressure` -- the PREVIOUS step's, as
+        everywhere else in this module. Only (k, t, m) reach the chamber; when
+        they change, c* changes with them and rho_c is re-anchored so Pc stays
+        continuous across the switch (holding the density instead would step
+        it). Mirrors ballistics.SimulationState._select_tab.
+        """
+        tab = self.propellant.get_tab(pressure)
+        if tab is self.tab:
+            return
+        self.tab = tab
+        thermo = (tab.k, tab.r_gas, tab.t)
+        if thermo == getattr(self, "_thermo", None):
+            return
+        self._thermo = thermo
+        self.r_gas, self.t0 = tab.r_gas, tab.t
+        self.c_star = self.cstar_eff * tab.c_star_ideal
+        if self.rho_c > 0.0:
+            self.rho_c = pressure / (self.r_gas * self.t0)
+
+    def advance(self, last_pressure, m_gen, m_ig, throat_area, free_volume, dt):
+        """Integrate one fixed timestep and return the new Pc.
+
+        `free_volume` is Vc at the START of the step; the grain source carries
+        it to the end at v_dot = m_gen / rho_p. The igniter contributes mass
+        without volume -- its charge sits outside the grain envelope -- so it is
+        not part of v_dot.
+        """
+        self._adopt_tab(last_pressure)
+        state = ballistics.integrate_ballistics_step(
+            self.rho_c, m_gen + m_ig, 0.0, throat_area, free_volume, dt,
+            mode="dynamic", c_star=self.c_star, r_gas=self.r_gas, t0=self.t0,
+            cd=self.cd, v_dot=m_gen / self.propellant.density)
+        self.rho_c = state.rho_c
+        return state.pc
+
+
 def _design_alerts_before(config, regressions):
     alerts = []
     aft_port = regressions[-1].port_area(0.0)
@@ -161,15 +248,14 @@ def _design_alerts_after(config, result):
 
 
 def run_0d(config):
-    """Simulate `config` (a motor.MotorConfig) with the quasi-steady engine.
+    """Simulate `config` (a motor.MotorConfig) with one of the two 0D engines,
+    chosen by `config.rsim.engine`: "0d_ode" integrates the transient chamber
+    mass balance, anything else takes the quasi-steady closure.
 
     Returns a Sim0DResult. Geometry errors are reported through its `alerts`
     with `success = False`, never raised: a user typing a core wider than the
     grain deserves a message, not a traceback.
     """
-    if config.rsim.engine == "0d_ode":
-        raise NotImplementedError("the transient chamber ODE lands in Step 4.4")
-
     alerts = list(config.validate())
     if has_errors(alerts):
         return Sim0DResult(alerts=alerts, success=False)
@@ -179,6 +265,7 @@ def run_0d(config):
     density = propellant.density
     timestep = settings.timestep
     cstar_eff, discharge = config.rsim.cstar_eff, config.rsim.cd
+    transient = config.rsim.engine == "0d_ode"
 
     regressions = [regression_for(grain.type, grain.to_params(),
                                   grain.inhibited_ends, settings.map_dim)
@@ -199,17 +286,50 @@ def run_0d(config):
                    for regression, web in zip(regressions, webs)
                    if regression.web_left(web) > settings.burnout_web_thres)
 
+    # The casing bore each grain fills, plus whatever chamber lies beyond them.
+    # Free volume is what the propellant has not claimed -- and since every
+    # `mass` here is exactly rho_p * V(w), the mass channel measures it.
+    chamber_volume = sum(math.pi * r.outer_radius**2 * r.length
+                         for r in regressions) + config.rsim.vc_extra
+
+    def free_volume(grain_masses):
+        return chamber_volume - sum(grain_masses) / density
+
     channels = {name: [] for name in SCALAR_CHANNELS + PER_GRAIN_CHANNELS}
     webs = [0.0] * len(regressions)
+    initial_masses = [r.volume(0.0) * density for r in regressions]
 
     kn = burning_area(webs) / throat_area(0.0)
+    if transient:
+        if free_volume(initial_masses) <= 0.0:
+            alerts.append(SimAlert(
+                AlertLevel.ERROR, AlertKind.GEOMETRY,
+                "the transient chamber has no free volume to pressurize (an end "
+                "burner filling its casing); give it ullage with rsim.vc_extra",
+                "motor"))
+            return Sim0DResult(alerts=alerts, success=False)
+        # openMotor deleted `igniterPressure` from its motor config in 0.5.0,
+        # where it had meant exactly this: the chamber pressure the igniter
+        # establishes before the grain takes over. Without a seed, r(0) = 0 and
+        # nothing would ever light. config.validate() already warns when it
+        # falls outside the propellant's fitted range.
+        chamber = _TransientChamber(propellant, cstar_eff, discharge,
+                                    settings.igniter_pressure)
+        igniter_burn_time = config.rsim.igniter_burn_time
+        igniter_rate = (config.rsim.igniter_mass / igniter_burn_time
+                        if config.rsim.igniter_mass > 0.0 and igniter_burn_time > 0.0
+                        else 0.0)
+        pressure = settings.igniter_pressure
+    else:
+        pressure = pressure_from_kn(propellant, kn, cstar_eff, discharge)
+
     channels["time"].append(0.0)
     channels["kn"].append(kn)
-    channels["pressure"].append(pressure_from_kn(propellant, kn, cstar_eff, discharge))
+    channels["pressure"].append(pressure)
     channels["force"].append(0.0)              # openMotor seeds thrust at zero
     channels["exitPressure"].append(0.0)
     channels["dThroat"].append(0.0)
-    channels["mass"].append([r.volume(0.0) * density for r in regressions])
+    channels["mass"].append(initial_masses)
     channels["massFlow"].append([0.0] * len(regressions))
     channels["massFlux"].append([0.0] * len(regressions))
     channels["regression"].append(list(webs))
@@ -218,14 +338,18 @@ def run_0d(config):
     burned_out = False
     for _ in range(MAX_STEPS):
         # openMotor's shouldContinueSim: with one sample there is nothing to
-        # compare, so the first step always runs.
+        # compare, so the first step always runs. Under "0d_ode" this is also
+        # what ends the blowdown -- once every grain is past its web burnout the
+        # loop keeps running with a zero source and the chamber decays.
         if len(channels["time"]) > 1 and (
                 channels["force"][-1] <= settings.burnout_thrust_thres
                 * max(channels["force"])):
             burned_out = True
             break
 
+        last_time = channels["time"][-1]
         last_pressure = channels["pressure"][-1]
+        previous_masses = channels["mass"][-1]
         step_regression = timestep * propellant.burn_rate(last_pressure)
 
         mass_flow = 0.0
@@ -239,7 +363,7 @@ def run_0d(config):
                 # Unlike openMotor we take the mass AFTER regressing, so
                 # massFlow is the mass burned during THIS step (module docstring).
                 mass = regression.volume(webs[index]) * density
-                mass_flow += (channels["mass"][-1][index] - mass) / timestep
+                mass_flow += (previous_masses[index] - mass) / timestep
             else:
                 fluxes.append(0.0)
                 mass = regression.volume(web) * density
@@ -255,8 +379,18 @@ def run_0d(config):
         # The throat the previous step ended with -- erosion is recorded after
         # the force it did not act on.
         d_throat = channels["dThroat"][-1]
-        kn = burning_area(webs) / throat_area(d_throat)
-        pressure = pressure_from_kn(propellant, kn, cstar_eff, discharge)
+        eroded_throat_area = throat_area(d_throat)
+        kn = burning_area(webs) / eroded_throat_area
+        if transient:
+            # `mass_flow` has closed over every grain, so it is rho_p * (swept
+            # volume) / dt -- the mass the grains actually lost, not Ab * r. The
+            # transient chamber never reads Ab; kn stays as a diagnostic.
+            pressure = chamber.advance(
+                last_pressure, mass_flow,
+                igniter_rate if last_time < igniter_burn_time else 0.0,
+                eroded_throat_area, free_volume(previous_masses), timestep)
+        else:
+            pressure = pressure_from_kn(propellant, kn, cstar_eff, discharge)
         channels["kn"].append(kn)
         channels["pressure"].append(pressure)
 
@@ -265,7 +399,6 @@ def run_0d(config):
         channels["exitPressure"].append(exit_pressure)
 
         if pressure > 0.0:
-            eroded_throat_area = throat_area(d_throat)
             cf_ideal = nozzle.thrust_coefficient(
                 pressure, exit_pressure, settings.amb_pressure,
                 exit_area / eroded_throat_area, gamma)
@@ -277,7 +410,7 @@ def run_0d(config):
         else:
             force = 0.0
         channels["force"].append(force)
-        channels["time"].append(channels["time"][-1] + timestep)
+        channels["time"].append(last_time + timestep)
 
         slag_rate = 0.0 if pressure == 0.0 else nozzle_spec.slag_coeff / pressure
         erosion_rate = pressure * nozzle_spec.erosion_coeff

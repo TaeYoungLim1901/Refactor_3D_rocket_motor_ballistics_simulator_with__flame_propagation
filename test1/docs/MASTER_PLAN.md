@@ -4,14 +4,20 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: **Step 4.4** (Phase 0~3, 4.1~4.3 완료)
+## ▶ 다음에 할 일: **Phase 4 종료 USER 게이트** (`docs/parity_report.md` 승인)
 
-4.4는 `engine="0d_ode"` — 기존 chamber ODE 재사용, igniter 소스항 + 시드압, 고정 dt, blowdown.
-수용 기준: 기준 BATES 플래토가 quasi-steady 대비 ≤1%. `sim0d.run_0d`는 현재 `0d_ode`에 대해
-`NotImplementedError`를 낸다. **Phase 4 종료 시 USER 게이트** (`docs/parity_report.md` 승인).
+Phase 0~3, 4.1~4.4 완료. 게이트에서 판단할 것 **두 가지**:
+
+1. `docs/parity_report.md` 전체 승인 (§1~§4 openMotor 패리티, §5 `0d_ode`).
+2. **Step 4.5 착수 여부** — 4.4가 3D 엔진에서 같은 구조의 결함을 드러냈다(§5.5).
+   `chamber_pressure_ode_rhs`가 $\rho_c\,dV_c/dt$ 항을 **반대 부호로** 갖고 있어
+   골든 BATES에서 노즐이 그레인보다 **0.773% 많은 질량**을 배출한다. 4.4는 이를
+   건드리지 않았다(공유 rhs가 `v_dot=0.0`에서 비트 동일). 고치면 물리 변경 →
+   3D 골든 3종 재생성 + 자체 USER 게이트.
 
 패리티 현황은 `docs/parity_report.md`. 요약: 해석 형상 6종은 반올림 오차, 맵 형상은 역적 ≤1.6% ·
 연소시간 ≤1스텝이며 후반에는 **의도적으로 발산**한다(openMotor가 케이스 접선 구간의 연소면을 지운다).
+`0d_ode`는 openMotor를 재현하지 **않는다** — 질량을 보존하므로 플래토가 1.6~2.7% 낮다(§5).
 
 > **골든과 GUI는 서로 다른 추진제를 쓴다.** `tests/baseline_cases.py`는 `propellant=`를 넘기지 않아
 > `SimulationState`의 기본값인 **KNSB (legacy)**로 돌고, GUI 기본 콤보는 Step 1.4 이후 **Nakka - KNSB**다.
@@ -20,12 +26,11 @@
 > 또한 GUI 기본 점화는 partial(화염전파)이라 `ab[0] ≈ 1.3e-5 m²`로 사실상 0이다. Ab(0) 관련 변경은
 > GUI 화면으로 확인되지 않는다 — `full_core` 점화나 테스트로 봐야 한다.
 
-4.2를 시작하기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 — 특히
+Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 — 특히
 `burnout_web_thres = 2.54e-5`, 종료는 피크 추력의 0.1%, 첫 샘플 `force = 0`,
 `mass` 채널의 한 스텝 지연, `FmmGrain.faceArea`의 savgol 평활.
 
-현재 상태: 테스트 **229개 통과**, 3D 골든 3종(3.3에서 재생성) + openMotor 골든 10종.
-Step 3.3은 **USER 게이트 대기** (GUI 확인).
+현재 상태: 테스트 **312개 통과**, 3D 골든 3종(3.3에서 재생성) + openMotor 골든 10종.
 
 ## 상태 체크리스트
 
@@ -50,7 +55,8 @@ Step 3.3은 **USER 게이트 대기** (GUI 확인).
 | 4.1 | regression2d.py + EndBurner 파라미터 | L | headless | ✅ | |
 | 4.2 | sim0d.py quasi-steady + CLI + BATES 패리티 | L | headless | ✅ | 78b73f5 |
 | 4.3 | 맵 형상 패리티 + massFlux 체인 | M | headless | ✅ | 3a2df5c |
-| 4.4 | 0D transient-ODE 변형 | M | USER(Phase말) | ⬜ **← 여기** | |
+| 4.4 | 0D transient-ODE 변형 (보존형; QS 대비 −1.6/−2.7%) | M | USER(Phase말) | ✅ | |
+| 4.5 | **3D 챔버 ODE 보존형화** (물리 변경, 골든 재생성) | S | USER | ⬜ **← 게이트에서 결정** | |
 | 5.1 | 문서 컨트롤러 + 메뉴바 (기존 GUI 위) | M | USER | ⬜ | |
 | 5.2 | 단일 창 전환 + run_0d 워커 경로 | L | USER | ⬜ | |
 | 5.3 | 채널 셀렉터 + 타임 슬라이더 + 그레인 이미지 | M | USER | ⬜ | |
@@ -520,8 +526,43 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   역적 ≤2%(실측 1.08~1.60%), 연소시간 ≤1스텝, 초기 구간 Pc ≤0.6%(cslot은 슬롯이 첫 샘플부터
   케이스에서 끝나므로 ≤1.5%), 그리고 **후반 발산의 방향과 원인**(우리 Kn이 높고, 그 Kn이 해석해와 맞음).
   Star는 파라미터화가 달라 비교할 모터 자체가 없다. Gate: headless.
-- **4.4 (M)** 0D transient-ODE 변형(`engine="0d_ode"`): 기존 ODE 재사용, igniter 소스항+시드압, 고정 dt, blowdown.
-  테스트: 기준 BATES 플래토 QS 대비 ≤1%. Gate: headless → **Phase 4 종료 시 USER 게이트 (parity_report 승인)**.
+- **4.4 (M, 완료)** 0D transient-ODE(`engine="0d_ode"`): 공유 chamber ODE, igniter 소스항 +
+  시드압(`settings.igniter_pressure` — openMotor가 0.5.0에서 지운 키의 원래 의미), 고정 dt,
+  blowdown(별도 분기 없음 — 소스가 0이 되면 루프가 그대로 감압시킨다). 실측은 `docs/parity_report.md` §5.
+
+  **계획서의 수용 기준을 철회함** (4.3의 맵 형상 허용오차와 같은 구조). "기준 BATES 플래토가 QS 대비
+  ≤1%"는 **질량을 보존하는 구현과 양립 불가능하다.** 챔버 가스 질량은 $\rho_c V_c$이고 $V_c$는 연소면이
+  후퇴하며 커지므로, 올바른 생성항은 Sutton의 $(\rho_p-\rho_c)A_b r$이다. openMotor(= `0d_qs`,
+  `pressure_from_kn`)는 $\rho_c$를 버리는 표준 $\rho_p\gg\rho_c$ 근사를 쓴다. 버려진 양이
+  생성항의 $\rho_c/\rho_p\approx1.1\text{–}1.2\%$이고 $P_c\propto K_n^{1/(1-n)}$가 이를 증폭한다:
+
+  $$\Delta P/P = -(\rho_c/\rho_p)/(1-n)$$
+
+  기준 BATES(점화기 OFF): peak $P_c$ **−1.64%**(legacy, n=0.32) / **−2.66%**(Nakka, n=0.52),
+  측정 비 0.983324 / 0.972332 vs 예측 0.983801 / 0.974240. **총역적은 +0.049% / +0.039%로 거의 불변** —
+  두 엔진 모두 장전 추진제를 정확히 한 번 배출하고 $C_f$는 2.7%의 압력차를 거의 안 느낀다.
+  그레인 연소시간 +1.4/+1.5%, 그 뒤 0.09~0.12 s의 blowdown 꼬리.
+
+  대신 고정한 것 (`tests/test_sim0d_ode.py`, 38개):
+  - $A_b$ 피크에서 **보존형 폐합 잔차 <1.5e-3**, **준정상 잔차 = $\rho_c/\rho_p$ (rel 10%)**,
+    그리고 후자가 전자의 10배 이상. → 어느 고정점에 앉았는지가 판정된다.
+  - 남는 잔차는 **오차가 아니라 챔버의 1차 지연**: residual $= \tau\dot\rho_c/\rho_c$,
+    $\tau = V_c c^*/(C_d R T_0 A_t) \approx 14.3$ ms. $\Delta t\to0$에서 **0으로 안 간다**(2.5e-4).
+    항등식이 rel 5%로 성립. 0으로 몰지 말 것.
+  - **질량 원장이 $O(\Delta t^2)$로 0에 수렴**: −0.353% → −0.048% → **−0.0033%**.
+  - `v_dot=0.0` 기본값이 종전 rhs와 **비트 동일** → 3D 골든 3종 무변경(rtol 1e-12).
+  - endburner는 $V_c(0)=0$이라 `rsim.vc_extra` 없이는 ERROR(보고형, raise 아님).
+
+  CLI: `python -m rocket_sim.cli sim0d motor.rsim --engine 0d_ode`. `--parity`는 `0d_qs`를 강제한다
+  (보존형은 openMotor를 재현할 수 없다). Gate: headless → **Phase 4 종료 USER 게이트**.
+- **4.5 (S, 제안 — 게이트에서 결정)** 3D 챔버 ODE 보존형화. 4.4가 드러낸 결함:
+  `ballistics.chamber_pressure_ode_rhs`는 매크로 스텝 사이에 $V_c$만 갱신하고 $\rho_c$는 유지하므로
+  스텝마다 $\rho_c\Delta V_c$의 가스를 **무에서 만든다** — 실효 생성항 $(\rho_p+\rho_c)A_b r$,
+  즉 올바른 항의 **부호가 반대**다(준정상은 *생략*할 뿐이므로 3D가 같은 척도에서 2배 나쁘다).
+  `tests/golden/baseline_3d_bates.csv` 실측: $\int\dot m_{out}/\int\dot m_{gen} = 1.00773$.
+  수정은 `SimulationState.step`이 `v_dot = swept/dt_macro`를 넘기는 것뿐(rhs는 4.4에서 이미 준비됨).
+  예상 편차(legacy KNSB): 플래토 $P_c$ −1.3~−1.6%, 연소시간 +0.5~+0.8%, 총역적 ~−0.8%,
+  원장 → 1.000. **골든 3종 재생성 + USER 게이트 필수.** Gate: USER.
 
 ### Phase 5 — GUI 개편 (openMotor식 단일 창)
 - **5.1 (M)** 기존 GUI 위에 문서 컨트롤러+메뉴바 먼저: `gui/document.py`, File(New/Open/Save/SaveAs/Import·Export .ric),

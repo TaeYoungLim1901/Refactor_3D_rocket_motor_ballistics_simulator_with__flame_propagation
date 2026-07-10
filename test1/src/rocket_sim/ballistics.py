@@ -107,17 +107,41 @@ def pressure_quasi_steady(ab, At, rho_p=KNSB_RHO_P, a_si=_LEGACY_A_SI,
     return kn_term ** (1.0 / (1.0 - n))
 
 
-def chamber_pressure_ode_rhs(t, y, m_gen_total, At, vc, c_star, r_gas, t0, cd=1.0):
+def chamber_pressure_ode_rhs(t, y, m_gen_total, At, vc, c_star, r_gas, t0, cd=1.0,
+                              v_dot=0.0):
+    """d(rho_c)/dt for a chamber whose gas volume grows at the constant rate
+    `v_dot` (the solid the burning surface vacates, m^3/s).
+
+    The conserved quantity is the gas MASS, not its density:
+
+        d(rho_c * Vc)/dt = m_gen_total - m_out       Vc(t) = vc + v_dot * t
+
+    so, expanding the product and dividing by Vc(t),
+
+        drho_c/dt = (m_gen_total - rho_c*v_dot - m_out) / (vc + v_dot*t)
+
+    The `- rho_c * v_dot` is the gas already in the chamber expanding into the
+    volume the grain gave up; with m_gen_total = rho_p*Ab*r it turns the source
+    into Sutton's (rho_p - rho_c)*Ab*r. Dropping it does not merely neglect a
+    term -- it carries that term with the WRONG SIGN, feeding the chamber
+    rho_c*dVc/dt of gas from nowhere (~0.8% of the propellant mass over a
+    reference BATES burn, measured against tests/golden/baseline_3d_bates.csv).
+
+    `v_dot = 0.0` is the 3D engine's caller, which re-measures Vc between macro
+    steps and holds it fixed within one, and is bit-identical to the form this
+    replaced. See sim0d._TransientChamber, and MASTER_PLAN Step 4.5 for the
+    open question of whether the 3D engine should stop passing zero.
+    """
     rho_c = max(y[0], 0.0)
     pc = rho_c * r_gas * t0
     m_out = mass_flow_out(pc, At, c_star, cd)
-    return [(m_gen_total - m_out) / vc]
+    return [(m_gen_total - rho_c * v_dot - m_out) / (vc + v_dot * t)]
 
 
 def integrate_ballistics_step(rho_c0, m_gen_total, ab, At, vc, dt, mode="dynamic",
                                rho_p=KNSB_RHO_P, c_star=KNSB_CSTAR,
                                r_gas=R_GAS, t0=T0_CHAMBER,
-                               a_si=_LEGACY_A_SI, n=KNSB_N, cd=1.0):
+                               a_si=_LEGACY_A_SI, n=KNSB_N, cd=1.0, v_dot=0.0):
     """Advance the chamber state by dt, holding ab/vc/m_gen_total fixed at
     their already-updated (post level-set-step) values for this substep.
 
@@ -127,6 +151,10 @@ def integrate_ballistics_step(rho_c0, m_gen_total, ab, At, vc, dt, mode="dynamic
     consistent with the old pure-0D model). ab is still used by
     mode="quasi_steady", which has its own separate, non-erosive whole-
     chamber algebraic formula.
+
+    v_dot: rate of growth of the gas volume over this step, m^3/s. At the
+    default 0.0 `vc` is simply the (constant) gas volume; otherwise `vc` is its
+    value at the START of the step and vc + v_dot*dt is its value at the end.
     """
     if mode == "quasi_steady":
         pc = pressure_quasi_steady(ab, At, rho_p=rho_p, a_si=a_si, n=n, c_star=c_star, cd=cd)
@@ -141,7 +169,7 @@ def integrate_ballistics_step(rho_c0, m_gen_total, ab, At, vc, dt, mode="dynamic
 
     sol = solve_ivp(
         chamber_pressure_ode_rhs, [0.0, dt], [rho_c0],
-        args=(m_gen_total, At, vc, c_star, r_gas, t0, cd),
+        args=(m_gen_total, At, vc, c_star, r_gas, t0, cd, v_dot),
         method="RK45", rtol=1e-6, atol=1e-9,
     )
     rho_c = max(float(sol.y[0, -1]), 0.0)

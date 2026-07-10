@@ -179,9 +179,11 @@ radial distance and stays bit-identical), and `regression2d.GrainRegressionMap`.
 Never seed a level set from it.
 
 ## 0D engine (sim0d.py)
-- `run_0d(MotorConfig)` is openMotor's simulation loop, reimplemented from the
-  transcript in `docs/openmotor_notes.md` section 3. It has no chamber ODE and
-  no free volume: Kn fixes Pc algebraically via `propellant.pressure_from_kn`.
+- `run_0d(MotorConfig)` runs one of two engines, chosen by `rsim.engine`.
+  `"0d_qs"` is openMotor's simulation loop, reimplemented from the transcript in
+  `docs/openmotor_notes.md` section 3. It has no chamber ODE and no free volume:
+  Kn fixes Pc algebraically via `propellant.pressure_from_kn`. `"0d_ode"` is
+  Step 4.4's transient chamber (below). Everything else in the loop is shared.
 - Parity with openMotor on the closed-form grains is **round-off** (~1e-15 on
   Pc, thrust, Kn, regression; identical sample counts). That was bought by
   copying the discretization, not the formulas: previous-step pressure drives
@@ -199,6 +201,61 @@ Never seed a level set from it.
 - `pressure_from_kn` lives in `propellant.py` because openMotor puts it on the
   propellant and because `tests/test_openmotor_goldens.py` validates it against
   openMotor's own Kn/pressure columns without running either simulator.
+
+## `0d_ode` conserves mass, so it CANNOT agree with openMotor (Step 4.4)
+
+Chamber gas mass is `rho_c * Vc`, and `Vc` GROWS as the surface recedes. The
+correct source is Sutton's `(rho_p - rho_c) * Ab * r`. openMotor's closure --
+and therefore `0d_qs` and `pressure_from_kn` -- uses `rho_p * Ab * r`, the
+standard `rho_p >> rho_c` simplification. The dropped term is `rho_c/rho_p` ~
+1.1-1.2% of the source, and `Pc ~ Kn^(1/(1-n))` amplifies it to
+
+    dP/P = -(rho_c/rho_p)/(1-n)
+
+= **-1.64% (KNSB legacy, n=0.32), -2.66% (Nakka KNSB, n=0.52)** on the
+reference BATES plateau. This gap is the design, not a tolerance. Do not tune
+it, and do not "restore parity" by deleting the term.
+
+**Total impulse moves by +0.04%, not -2.7%.** `It = <c* Cf / g0> * (mass
+ejected)`, both engines now eject the loaded propellant exactly once, and Cf
+barely notices 2.7% of pressure. Pressure and impulse are not the same claim.
+
+- The mass ledger closes as `O(dt^2)` -> 0 (-0.353% / -0.048% / -0.0033% at
+  dt = 0.03 / 0.0075 / 0.001875). `0d_qs`'s does not converge -- it has no
+  chamber gas state at all, only trapezoid error. Neither is a defect.
+- At the Ab peak the conservative residual bottoms out near **2.5e-4 and does
+  not vanish with dt**. That floor is `tau * rho_c' / rho_c` with `tau = Vc c* /
+  (Cd R T0 At)` ~ 14.3 ms -- the chamber is a first-order lag chasing a
+  decelerating fixed point. Verified to 0.5%. Chasing it to zero breaks the
+  physics, not the code.
+- Blowdown is not a branch: once every grain is past `burnout_web_thres` the
+  source is zero and the same loop depressurizes the chamber. `kn` reads zero
+  one sample BEFORE `massFlow` does -- Ab is measured after regressing, so the
+  step that eats the last of the web reports no burning area. openMotor's
+  `int(isWebLeft)` gate does the same.
+- Seed pressure is `settings.igniter_pressure`, which is what openMotor's
+  retired `igniterPressure` meant. Without it `r(0) = 0` and nothing lights.
+- An end burner has `Vc(0) = 0` (it fills its casing): the transient engine
+  reports an ERROR alert unless `rsim.vc_extra > 0`. `0d_qs` never notices.
+- `ballistics.chamber_pressure_ode_rhs` grew `v_dot` (gas-volume growth rate)
+  and integrates over `Vc(t) = vc + v_dot*t`. **`v_dot = 0.0` is bit-identical
+  to the form it replaced**, which is why the 3D goldens did not move. The 3D
+  engine still passes zero -- see below.
+
+## The 3D chamber ODE creates gas from nothing (found in 4.4, NOT fixed)
+`SimulationState.step` re-measures `vc` between macro steps but carries `rho_c`
+across unchanged, so each step silently adds `rho_c * dVc` of gas. The effective
+source is `(rho_p + rho_c) * Ab * r` -- the correct term with the WRONG SIGN, so
+the 3D engine is twice as wrong as the quasi-steady approximation it was meant
+to improve on. Measured on the committed golden:
+
+    int(m_out dt) / int(m_gen dt) = 1.00773   (baseline_3d_bates.csv)
+
+The nozzle ejects 0.773% more mass than the grain ever generated. This is the
+residue behind `Isp_actual` 135.0 s reading above the model's own `c* Cf / g0`
+chain of 134 s. The fix is one argument (`v_dot = swept / dt_macro`); it is a
+physics change that regenerates all three 3D goldens and needs its own USER
+gate. MASTER_PLAN Step 4.5. Do not fold it into an unrelated commit.
 
 ## 0D regression (regression2d.py)
 - `regression_for(shape, params, inhibited_ends)` returns the closed form for
