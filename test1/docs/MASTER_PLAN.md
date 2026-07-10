@@ -8,8 +8,8 @@
 
 | Step | 내용 | 크기 | 게이트 | 상태 | 커밋 |
 |---|---|---|---|---|---|
-| 0.1 | MASTER_PLAN 커밋 + CLAUDE.md 갱신 | S | headless | ✅ | (this) |
-| 0.2 | pyyaml 설치 + requirements 핀 | S | headless | ⬜ | |
+| 0.1 | MASTER_PLAN 커밋 + CLAUDE.md 갱신 | S | headless | ✅ | 685459c |
+| 0.2 | pyyaml 설치 + requirements 핀 | S | headless | ✅ | (this) |
 | 0.3 | 3D 골든 베이스라인 자동화 | M | headless | ⬜ | |
 | 0.4 | 복셀 캡 → 경고+동의 정책 (D11) | S | USER | ⬜ | |
 | 1.1 | propellant.py + 내장 라이브러리 | M | headless | ⬜ | |

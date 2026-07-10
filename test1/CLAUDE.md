@@ -19,8 +19,7 @@ table in the same commit.
 - **NumPy 2.x**: `np.trapz` was removed → use `np.trapezoid`.
 - Interpreter: `test1\venv\Scripts\python.exe` with `PYTHONPATH=test1\src`.
   The venv is **Python 3.14.6** (not 3.13 — pycache tags say cpython-314).
-  PyYAML and PyInstaller are NOT installed yet (PyYAML lands in plan Step
-  0.2; PyInstaller in Phase 8).
+  PyInstaller is NOT installed yet (it lands in Phase 8).
 - Run GUI: `test1\run_simulator.bat` (or `python -m rocket_sim.gui.app`).
 - Tests: `python -m pytest test1/tests/` (pytest 9 available in the venv).
 - `QT_QPA_PLATFORM=offscreen` works for pure-Qt/matplotlib code but **VTK
