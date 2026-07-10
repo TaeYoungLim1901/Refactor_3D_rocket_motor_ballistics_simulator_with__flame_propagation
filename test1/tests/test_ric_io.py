@@ -160,9 +160,26 @@ def test_export_writes_every_config_key_openmotor_reads():
 
 def test_an_unknown_grain_type_is_refused():
     doc = _openmotor_bates_ric()
-    doc["data"]["grains"] = [{"type": "End Burner", "properties": {}}]
+    doc["data"]["grains"] = [{"type": "Spiral Grain", "properties": {}}]
     with pytest.raises(ValueError, match="unsupported openMotor grain type"):
         ric.from_dict(doc)
+
+
+def test_an_end_burner_round_trips_without_an_inhibited_ends_key():
+    """openMotor's EndBurningGrain inherits Grain, not PerforatedGrain, so it
+    has no inhibitedEnds property. Writing one would be noise openMotor drops;
+    reading one would invent a face it does not model."""
+    doc = _openmotor_bates_ric()
+    doc["data"]["grains"] = [{"type": "End Burner",
+                              "properties": {"diameter": 0.06, "length": 0.1}}]
+    config = ric.from_dict(doc)
+    grain = config.grains[0]
+    assert grain.type == "endburner"
+    assert grain.properties == {"outer_radius": 0.03, "length": 0.1}
+
+    out, _ = ric.to_dict(config)
+    assert out["data"]["grains"][0] == {
+        "type": "End Burner", "properties": {"diameter": 0.06, "length": 0.1}}
 
 
 def test_a_missing_property_is_refused_rather_than_defaulted():

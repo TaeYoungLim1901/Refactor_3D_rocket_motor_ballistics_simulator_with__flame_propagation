@@ -44,8 +44,14 @@ GRAIN_TYPE_NAMES = {
     "conical": "Conical",
     "star": "Star Grain",
     "dxf": "Custom Grain",
+    "endburner": "End Burner",
 }
 _TYPE_TO_SHAPE = {v: k for k, v in GRAIN_TYPE_NAMES.items()}
+
+# openMotor's EndBurningGrain inherits Grain, not PerforatedGrain, so it has no
+# inhibitedEnds property at all. Writing one would be a key openMotor ignores,
+# and reading one would invent a face it does not model.
+NO_INHIBITED_ENDS = frozenset({"endburner"})
 
 # Shapes whose parameters have no faithful openMotor equivalent. We write our
 # own properties under this key so the file round-trips through us, and warn
@@ -87,6 +93,8 @@ _PROPERTY_MAPS = {
                 "forward_core_radius": ("forwardCoreDiameter", True),
                 "aft_core_radius": ("aftCoreDiameter", True),
                 "length": ("length", False)},
+    "endburner": {"outer_radius": ("diameter", True),
+                  "length": ("length", False)},
 }
 
 # openMotor properties that model a feature our geometry does not have. We
@@ -153,7 +161,8 @@ def _grain_to_ric(grain, index):
         value = grain.properties[ours]
         properties[theirs] = value * 2.0 if is_diameter else value
     properties.update(_FIXED_PROPERTIES.get(grain.type, {}))
-    properties["inhibitedEnds"] = grain.inhibited_ends
+    if grain.type not in NO_INHIBITED_ENDS:
+        properties["inhibitedEnds"] = grain.inhibited_ends
     return {"type": GRAIN_TYPE_NAMES[grain.type], "properties": properties}, []
 
 
@@ -161,11 +170,12 @@ def _grain_from_ric(entry, index):
     where = f"grain {index + 1}"
     ric_type = entry["type"]
     if ric_type not in _TYPE_TO_SHAPE:
-        raise ValueError(f"{where}: unsupported openMotor grain type {ric_type!r} "
-                         f"(End Burner arrives with the 0D engine)")
+        raise ValueError(f"{where}: unsupported openMotor grain type {ric_type!r}")
     shape = _TYPE_TO_SHAPE[ric_type]
     incoming = dict(entry["properties"])
     inhibited = incoming.pop("inhibitedEnds", "Neither")
+    if shape in NO_INHIBITED_ENDS:
+        inhibited = "Neither"
 
     if shape in UNMAPPABLE_SHAPES:
         if ROCKET_SIM_PROPERTIES not in incoming:

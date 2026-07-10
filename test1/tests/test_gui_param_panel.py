@@ -17,7 +17,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from rocket_sim.gui.param_panel import _GRAIN_VALIDATORS, ParamPanel
-from rocket_sim.motor import GRAIN_TYPES
+from rocket_sim.motor import GRAIN_TYPES, ZERO_D_ONLY_SHAPES
 from rocket_sim.propellant import BUILTIN_PROPELLANTS, DEFAULT_PROPELLANT_NAME
 
 
@@ -33,11 +33,16 @@ def panel(app):
 
 def test_the_gui_validates_every_shape_the_document_knows(panel):
     """A shape offered in the combo but missing from _GRAIN_VALIDATORS accepts
-    impossible geometry silently -- BATES did exactly that."""
+    impossible geometry silently -- BATES did exactly that.
+
+    This GUI drives the 3D solver, so it offers every shape except the ones
+    only the 0D engine can build (an end burner has no port to extrude).
+    """
     offered = {panel.shape_combo.itemText(i)
                for i in range(panel.shape_combo.count())}
-    assert offered == set(GRAIN_TYPES)
-    for shape, (_, validator) in GRAIN_TYPES.items():
+    assert offered == set(GRAIN_TYPES) - ZERO_D_ONLY_SHAPES
+    for shape in offered:
+        _, validator = GRAIN_TYPES[shape]
         assert _GRAIN_VALIDATORS[shape] is validator, shape
 
 

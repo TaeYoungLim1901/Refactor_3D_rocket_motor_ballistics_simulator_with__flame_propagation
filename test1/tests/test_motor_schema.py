@@ -56,6 +56,28 @@ def test_invalid_geometry_is_an_error_alert_not_an_exception():
     assert has_errors(alerts)
 
 
+def _end_burner(engine="0d_qs"):
+    motor = default_motor()
+    motor.rsim.engine = engine
+    motor.grains = [GrainSpec(type="endburner",
+                              properties={"outer_radius": 0.03, "length": 0.1})]
+    return motor
+
+
+def test_the_3d_engine_refuses_an_end_burner():
+    """It has no port, so build_grain_sdf has no cross-section to extrude."""
+    assert not has_errors(_end_burner("0d_qs").validate())
+    assert has_errors(_end_burner("3d").validate())
+
+
+def test_an_end_burner_must_be_the_forward_most_grain():
+    """openMotor's Motor.runSimulation refuses this too: a downstream end
+    burner would have its burning face washed by the upstream flow."""
+    motor = _end_burner()
+    motor.grains = [default_motor().grains[0], motor.grains[0]]
+    assert has_errors(motor.validate())
+
+
 def test_impossible_grain_dimensions_are_caught():
     motor = default_motor()
     motor.grains[0].properties["length"] = 0.0

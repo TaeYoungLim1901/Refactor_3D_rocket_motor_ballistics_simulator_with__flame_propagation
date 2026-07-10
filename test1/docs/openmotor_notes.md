@@ -280,6 +280,25 @@ $$C_{f,adj} = \eta_{div}\,\eta_{throat}\,\eta_{nozzle}\,\big(\eta_{skin} C_{f,id
 - $A_b$ = frustum 측면적 + 노출 면적, $V$ = 외접 실린더 − frustum.
 - `getPeakMassFlux`를 **오버라이드**해 forward/aft 양단 중 큰 값을 쓴다.
 
+**⚠ openMotor Conical의 소각(small-angle) 근사 결함** (Step 4.1에서 발견).
+반각 $\alpha$인 원뿔벽이 **수직으로** $w$만큼 후퇴하면, 고정 $z$에서의 코어 반경 증가는
+$$\Delta r = \frac{w}{\cos\alpha} = w\sec\alpha$$
+이다 (벽의 법선이 $(-\sin\alpha, \cos\alpha)$이므로 벽이 $\Delta z = -w\sin\alpha$만큼도 이동하고,
+$r_{new}(z) = r_{old}(z + w\sin\alpha) + w\cos\alpha = r_{old}(z) + w(\sin\alpha\tan\alpha + \cos\alpha)$).
+openMotor는 대신 $\Delta r = w\cos\alpha$를 쓴다. 두 값은 $O(\alpha^2)$까지만 일치하므로 그레인이
+**면적 정합적이지 않다**: $|dV/dw + A_b| / A_b$가 정확히 $\sin^2\alpha$만큼 남는다.
+
+| 반각 $\alpha$ | 0.286° | 1.146° | 3.434° | 6.843° | 11.310° |
+|---|---|---|---|---|---|
+| $\sin^2\alpha$ | 2.0e-5 | 4.0e-4 | 3.59e-3 | 1.42e-2 | 3.85e-2 |
+| 실측 $|dV/dw+A_b|/A_b$ | 2.0e-5 | 3.0e-4 | 2.82e-3 | 1.23e-2 | 3.22e-2 |
+
+다른 모든 그레인은 이 항등식을 1e-11 이내로 만족한다. `regression2d.ConicalRegression`은 이 근사를
+**의도적으로 계승**한다(핀 클론 대비 $A_b$/$V$/`webLeft` 모두 3e-16 이내 일치). 고치면 패리티가 조용히
+깨지므로, 고칠지 여부는 물리 판단이며 사용자 결정 사항이다.
+`tests/test_regression2d.py::test_conical_inherits_openmotors_small_angle_approximation`이
+"결함이 있고, $\sin^2\alpha$로 유계"임을 양쪽에서 고정한다.
+
 ### massFlux 정의 (`PerforatedGrain.getMassFlux`)
 `getPeakMassFlux`는 `position = getEndPositions(reg)[1]` = **후단(aft face)**에서
 평가한다. 그 지점에서

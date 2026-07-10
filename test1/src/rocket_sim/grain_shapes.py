@@ -213,6 +213,29 @@ def validate_conical_params(p):
 
 
 @dataclass
+class EndBurnerGrainParams:
+    """A plain cylinder that burns on one face only (openMotor End Burner).
+
+    It has no port, so it has no cross-section to extrude and no r(theta):
+    it is the one shape the 3D level-set stack cannot build (see
+    ZERO_D_ONLY_SHAPES in motor.py). The 0D engine handles it analytically --
+    A_b is the constant face area and the web is what is left of the length.
+
+    openMotor gives it no inhibitedEnds property at all: the aft face burns,
+    the forward face is against the bulkhead. Do not add one.
+    """
+    outer_radius: float
+    length: float
+
+
+def validate_endburner_params(p):
+    if p.outer_radius <= 0.0:
+        raise ValueError("endburner: outer radius must be > 0")
+    if p.length <= 0.0:
+        raise ValueError("endburner: length must be > 0")
+
+
+@dataclass
 class DxfGrainParams:
     """Arbitrary user-supplied core outline (from a DXF): the polygon
     interior is carved out as the port. polygon is (N, 2) in meters,
@@ -569,6 +592,10 @@ def build_grain_sdf(shape, params, x, y, z):
     x, y: 2D coordinate arrays (meshgrid indexing="ij") for the cross-section
     z: 1D coordinate array along the grain axis
     """
+    if shape == "endburner":
+        raise ValueError(
+            "endburner has no port and no cross-section; it is a 0D-only shape "
+            "(motor.ZERO_D_ONLY_SHAPES)")
     if shape == "conical":
         return _conical_sdf(params, x, y, z)
     mask_2d = build_2d_cross_section_mask(shape, params, x, y)

@@ -142,6 +142,37 @@ Known cosmetic issue (pre-existing, untouched): `stats_panel`'s `kn_init` is
   burn minus a ~150 MB process baseline, measured at 1.2/0.9/0.75 mm voxels
   (84.9/88.7/89.6 B/cell). Re-measure it if the solver's array set changes.
 
+## Open defect: the 3D initial condition is still an EDT of a sign mask
+`build_grain_sdf` seeds phi with `sdf_from_mask_2d` for every shape except
+conical. That is the construction fixed #1 above forbids — Step 1.5 replaced it
+inside `reinitialize` and left the *initial condition* alone. The phi=0 surface
+is therefore quantized to the voxel grid, and marching cubes measures a jagged
+version of it: `A_b(0)` reads **+2.8% to +5.3% high and does not converge**
+(reference BATES at 1.4/1.0/0.7/0.5 mm: +5.34/+3.39/+2.75/+3.66%). Given an
+exact analytic SDF the same marching cubes returns −0.36%/−0.31% and converges.
+Since Step 1.6 `m_gen` is volume-based, so the mass balance is unharmed — but
+`A_b` still sets Kn, and Kn sets Pc.
+
+The fix is the one `regression2d.GrainRegressionMap` already uses: seed
+`r - core_boundary_radius(theta)` (exact zero set) and let `skfmm.distance`
+reinitialize. It changes 3D physics and regenerates the goldens, so it is
+MASTER_PLAN Step 3.3, gated on the user.
+`tests/test_regression2d.py::test_the_3d_initial_sdf_still_inflates_burning_area`
+asserts the defect is still present; when you fix it, that test fails on
+purpose.
+
+## 0D regression (regression2d.py)
+- `regression_for(shape, params, inhibited_ends)` returns the closed form for
+  bates/rodtube/conical/endburner and a 2D skfmm map otherwise. `A_b`, `V` and
+  `web_left` compose exactly as openMotor's `PerforatedGrain` does.
+- `dV/dw = -A_b(w)` is the cheap self-consistency check; every grain satisfies
+  it to 1e-11 EXCEPT conical, which inherits an openMotor small-angle
+  approximation and is off by sin^2(alpha). That is deliberate — see
+  `docs/openmotor_notes.md`. Do not "fix" it without a parity decision.
+- `endburner` is 0D-only (`motor.ZERO_D_ONLY_SHAPES`): no port, no
+  cross-section, and `build_grain_sdf` raises for it. openMotor gives it no
+  `inhibitedEnds`, so neither do we, and it must be the forward-most grain.
+
 ## Known limitations (documented, do not "fix" casually)
 - Late-burn Ab sawtooth on web-uniform shapes (worst: moon burner): when a
   large surface reaches sub-voxel web thickness against the inhibited OD

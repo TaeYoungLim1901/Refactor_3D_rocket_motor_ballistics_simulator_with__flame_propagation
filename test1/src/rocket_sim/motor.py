@@ -39,7 +39,14 @@ GRAIN_TYPES = {
     "rodtube": (grain_shapes.RodTubeGrainParams, grain_shapes.validate_rodtube_params),
     "conical": (grain_shapes.ConicalGrainParams, grain_shapes.validate_conical_params),
     "dxf": (grain_shapes.DxfGrainParams, grain_shapes.validate_dxf_params),
+    "endburner": (grain_shapes.EndBurnerGrainParams,
+                  grain_shapes.validate_endburner_params),
 }
+
+# Shapes the 3D level-set stack cannot build. An end burner has no port, so it
+# has no cross-section to extrude; the 0D engine treats it analytically. The
+# 3D-only GUI of Phase 5 offers GRAIN_TYPES minus this set.
+ZERO_D_ONLY_SHAPES = frozenset({"endburner"})
 
 INHIBITED_ENDS = ("Neither", "Top", "Bottom", "Both")
 
@@ -231,11 +238,25 @@ class MotorConfig:
                                    "a motor needs at least one grain"))
         for i, grain in enumerate(self.grains):
             alerts.extend(grain.validate(i))
-            if self.rsim.engine == "3d" and grain.inhibited_ends != "Neither":
+            if self.rsim.engine == "3d" and grain.type in ZERO_D_ONLY_SHAPES:
+                alerts.append(SimAlert(
+                    AlertLevel.ERROR, AlertKind.CONSTRAINT,
+                    f"the 3D engine cannot simulate a {grain.type} grain "
+                    f"(it has no port to extrude); use a 0D engine",
+                    f"grain {i + 1}"))
+            elif self.rsim.engine == "3d" and grain.inhibited_ends != "Neither":
                 alerts.append(SimAlert(
                     AlertLevel.WARNING, AlertKind.CONSTRAINT,
                     "the 3D level set burns both end faces; inhibited_ends is "
                     "honored only by the 0D engines", f"grain {i + 1}"))
+            # openMotor's Motor.runSimulation refuses this outright: an end
+            # burner downstream of another grain would have its burning face
+            # washed by the upstream flow.
+            if grain.type == "endburner" and i != 0:
+                alerts.append(SimAlert(
+                    AlertLevel.ERROR, AlertKind.CONSTRAINT,
+                    "an end burner must be the forward-most grain",
+                    f"grain {i + 1}"))
         if self.rsim.engine == "3d" and len(self.grains) > 1:
             alerts.append(SimAlert(
                 AlertLevel.ERROR, AlertKind.CONSTRAINT,

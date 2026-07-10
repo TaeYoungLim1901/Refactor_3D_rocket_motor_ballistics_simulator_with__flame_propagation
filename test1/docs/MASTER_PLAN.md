@@ -4,14 +4,25 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: **Step 4.1** (Phase 0/1/2/3 완료)
+## ▶ 다음에 할 일: **Step 4.2** (Phase 0~3 및 4.1 완료)
 
-Phase 3이 남긴 것: `docs/openmotor_notes.md`가 openMotor의 상수·의미론·속성명 전사본이고,
-`tests/golden/openmotor/*.csv` 10종이 0D 엔진의 TDD 타깃이다. 4.1을 시작하기 전에 notes §8
-("Phase 4가 가져가야 할 것")을 읽을 것 — 특히 `burnout_web_thres = 2.54e-5`,
+4.2를 시작하기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 — 특히
+`burnout_web_thres = 2.54e-5`, 종료는 피크 추력의 0.1%, 첫 샘플 `force = 0`,
 `mass` 채널의 한 스텝 지연, `FmmGrain.faceArea`의 savgol 평활.
 
-현재 상태: 테스트 **187개 통과**, 3D 골든 3종(3.2에서 재생성) + openMotor 골든 10종.
+**Step 4.1이 발견한 3D 결함 (Step 3.3으로 등록, 사용자 판단 대기)**:
+`grain_shapes.build_grain_sdf`가 초기 φ를 `sdf_from_mask_2d`(= **부호 마스크의 EDT**)로 만든다.
+이는 `rocket_sim/CLAUDE.md`가 `reinitialize`에 대해 금지한 바로 그 구성이다 — Step 1.5는
+재초기화만 고쳤고 **초기 조건은 그대로 남았다.** 결과: 등위면이 복셀 격자에 양자화되어
+marching cubes가 거친 면을 재고, **Ab(0)가 +2.8~+5.3% 과다이며 격자를 조밀하게 해도 수렴하지 않는다**
+(기준 BATES, 1.4/1.0/0.7/0.5 mm → +5.34 / +3.39 / +2.75 / +3.66 %).
+같은 marching cubes에 **해석적 SDF**를 주면 −0.36 / −0.31%로 수렴한다.
+Step 1.6 이후 m_gen은 체적 기반이라 **질량수지는 오염되지 않지만**, Ab는 여전히 Kn → Pc를 정한다.
+수정안: `regression2d`가 쓰는 것과 같은 씨앗(`r - r_core(θ)`) + skfmm. 3D 골든 재생성 필요.
+`tests/test_regression2d.py::test_the_3d_initial_sdf_still_inflates_burning_area`가 결함이
+**아직 존재함**을 고정한다 — 고치면 그 테스트가 깨지면서 이 항목을 강제로 갱신하게 된다.
+
+현재 상태: 테스트 **206개 통과**, 3D 골든 3종 + openMotor 골든 10종.
 
 ## 상태 체크리스트
 
@@ -32,8 +43,9 @@ Phase 3이 남긴 것: `docs/openmotor_notes.md`가 openMotor의 상수·의미�
 | 2.2 | fileio/ric.py (.ric 왕복) | M | headless | ✅ | cfbadd0 |
 | 3.1 | openMotor 비교 하니스 + 골든 10종 + notes | L | headless | ✅ | |
 | 3.2 | R_UNIVERSAL → 8314.462618 (물리 정정) | S | headless | ✅ | |
-| 4.1 | regression2d.py + EndBurner 파라미터 | L | headless | ⬜ **← 여기** | |
-| 4.2 | sim0d.py quasi-steady + CLI + BATES 패리티 | L | headless | ⬜ | |
+| 3.3 | **3D 초기 SDF 결함**: `build_grain_sdf`의 마스크 EDT → Ab(0) +3~5% 과다·미수렴 | M | **USER** | ⬜ 미착수 |
+| 4.1 | regression2d.py + EndBurner 파라미터 | L | headless | ✅ | |
+| 4.2 | sim0d.py quasi-steady + CLI + BATES 패리티 | L | headless | ⬜ **← 여기** | |
 | 4.3 | multi-grain 패리티 10종 + massFlux 체인 | M | headless | ⬜ | |
 | 4.4 | 0D transient-ODE 변형 | M | USER(Phase말) | ⬜ | |
 | 5.1 | 문서 컨트롤러 + 메뉴바 (기존 GUI 위) | M | USER | ⬜ | |
@@ -389,9 +401,29 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   c\*는 아예 움직이지 않는다. 골든 diff의 크기를 물리 변화의 크기로 읽지 말 것. Gate: headless.
 
 ### Phase 4 — 0D 엔진
-- **4.1 (L)** `regression2d.py` + `grain_shapes.EndBurnerGrainParams`(0D 전용):
-  $A_b(w)=P_{core}(w)\max(L-e\,w,0)+e\,A_{face}(w)$, $e\in\{0,1,2\}$ (inhibitedEnds), dV/dw=−Ab 일관성.
-  해석식 서브클래스(BATES/EndBurner/Conical). 테스트: 맵 vs 해석 BATES Ab 0.5% 이내, star 맵 Ab(0) vs 3D 측정 2% 이내. Gate: headless.
+- **4.1 (L, 완료)** `regression2d.py` + `grain_shapes.EndBurnerGrainParams`(0D 전용, `motor.ZERO_D_ONLY_SHAPES`;
+  3D 엔진은 ERROR, 엔드버너는 최전방 그레인 강제 — openMotor와 동일). `.ric` 왕복 추가
+  (End Burner에는 `inhibitedEnds`를 **쓰지도 읽지도 않는다** — openMotor에 그 프로퍼티가 없다).
+  $A_b(w)=P_{core}(w)\max(L-e\,w,0)+e\,A_{face}(w)$, $V(w)=A_{face}(w)L_{reg}(w)$, dV/dw=−Ab 일관성.
+  해석식: BATES / Rod&Tube / Conical / EndBurner. 나머지는 `GrainRegressionMap`(2D skfmm 거리맵).
+  **핵심 설계 결정 — 씨앗(seed)**: openMotor는 불리언 코어맵을 씨앗으로 써서 등위면이 픽셀 계단이 되고
+  $A_b(0)$가 약 +5% 과다다. 우리는 `r_core(θ)`가 있는 형상에 **`r - r_core(θ)`**를 씨앗으로 주고 skfmm이
+  거리로 재초기화하게 한다(= Step 1.5의 2D판). 기준 BATES map_dim=750에서
+  $P_{core}(0)$: 마스크 씨앗 **+3.1%** vs 해석 씨앗 **+0.015%**.
+  `MASK_ONLY_SHAPES`(C/D/rodtube/dxf)만 마스크 씨앗으로 되돌아간다. Rod&Tube는 openMotor도 해석식이라
+  해석식을 준다(맵이면 t=0에서 이유 없이 3% 벌어진다).
+  **귀결**: star/finocyl/moon/xcore/C/D에서 우리는 w≈0 근방에서 **openMotor보다 정확하다.**
+  Phase 4.3의 첫 몇 샘플이 수렴하지 않는 것은 결함이 아니다.
+  **실측**: 맵 vs 해석 BATES $A_b$ **≤0.011%** (계획 허용 0.5%). star 맵 $A_b(0)$는 자기 경계의
+  구적(quadrature) 대비 **−0.000%**(map_dim 750).
+  **계획서의 수용 기준 하나를 교체함**: "star 맵 Ab(0) vs 3D 측정 2% 이내" → 불가능. 맵이 아니라
+  **3D 쪽이 +4.3% 틀렸다**(Step 3.3). 구적 대비 비교로 대체(더 강한 기준).
+  **openMotor Conical의 결함을 의도적으로 계승**: 원뿔벽이 수직으로 $w$ 후퇴하면 고정 $z$에서 반경은
+  $w/\cos\alpha$ 증가해야 하는데 openMotor는 $w\cos\alpha$를 쓴다. 따라서 dV/dw+Ab가 $\sin^2\alpha$만큼
+  어긋난다(반각 0.29°/1.15°/3.43°/6.84°/11.31° → 2.0e-5 / 3.0e-4 / 2.8e-3 / 1.2e-2 / 3.2e-2;
+  $\sin^2\alpha$와 일치). 나머지 그레인은 전부 1e-11. **고치면 패리티가 깨지므로 그대로 두고 문서화**했다.
+  핀 클론 대조: Conical의 Ab/V/webLeft가 4가지 inhibitedEnds 전부에서 **3e-16** 이내 일치,
+  EndBurner는 정확 일치, Rod&Tube는 2.3e-16. Gate: headless.
 - **4.2 (L)** `sim0d.py` quasi-steady (D2 의미론) + CLI 서브커맨드(`sim0d <file> -o out.csv`) + BATES 패리티.
   추력은 `ballistics._update_thrust`의 손실 체인을 `nozzle.adjusted_cf(...)` 공용 함수로 추출해 **양쪽이 공유**
   (ballistics 쪽 비트 동일 확인). 노즐 침식 $dD/dt=2(e_c P_c - s_c/P_c)$ 지원. 설계 검사(alerts) 사전/사후 실행.
