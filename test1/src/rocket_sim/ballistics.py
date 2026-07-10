@@ -29,6 +29,7 @@ from rocket_sim.constants import (
     GAMMA, IGNITION_PC, KNSB_A_MM_S_MPA, KNSB_CSTAR, KNSB_CSTAR_EFF, KNSB_N,
     KNSB_RHO_P, P_AMBIENT, R_GAS, T0_CHAMBER, V_FLAME_SPREAD,
 )
+from rocket_sim.propellant import c_star_ideal  # noqa: F401  (re-exported)
 
 # Reinitialize phi (EDT-based signed-distance cleanup) once the front has
 # accumulated an estimated travel distance of about one grid cell, tracked
@@ -74,18 +75,6 @@ from rocket_sim.constants import (
 class ChamberState:
     rho_c: float
     pc: float
-
-
-def c_star_ideal(gamma, r_gas, t0):
-    """Ideal characteristic velocity (openMotor propellant.py::getCStar):
-
-        c*_ideal = sqrt(gamma R T0) / (gamma sqrt((2/(gamma+1))^((gamma+1)/(gamma-1))))
-
-    At gamma=1.13, R=200, T0=1600 this gives ~891.2 m/s; the delivered value
-    is eta_c* times this (KNSB_CSTAR_EFF = 0.976 reproduces the historical
-    KNSB_CSTAR = 870 m/s)."""
-    return math.sqrt(gamma * r_gas * t0) / (
-        gamma * math.sqrt((2.0 / (gamma + 1.0)) ** ((gamma + 1.0) / (gamma - 1.0))))
 
 
 def mass_flow_out(pc, At, c_star=KNSB_CSTAR, cd=1.0):

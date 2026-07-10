@@ -22,7 +22,16 @@
 - `_vc_initial` is grid-only (no vc_extra). `active_volume_total` is grid-based.
 - c* model: `c_star = eta * c_star_ideal(gamma, R, T0)`; `KNSB_CSTAR=870` is
   reference-only. `cd` is threaded through mass_flow_out / ODE rhs args /
-  blowdown tau — keep all three in sync.
+  blowdown tau — keep all three in sync. `c_star_ideal` now LIVES IN
+  `propellant.py` (ballistics re-exports it); propellant.py must never import
+  ballistics.
+- Propellant data lives in `propellant.py` (tabbed, SI, openMotor-compatible),
+  NOT in constants.py. `R_UNIVERSAL = 8314.0` deliberately matches openMotor's
+  truncated value rather than CODATA. Tab boundaries use strict `<`, so a
+  pressure exactly on one belongs to no tab and falls back to the nearest
+  (lower tab wins ties) — openMotor's behavior, reproduced on purpose.
+  `KNSB (legacy)` reproduces the old scalar constants exactly (R=200 round-
+  trips through m = 8314/200); keep it that way or the goldens move.
 - Star grain (`grain_shapes.py`): tips exactly on R_p, valleys on R_c;
   feasibility is STRICTER than D >= 2*r_f — the tangency ordering u_t <= u_v
   and the tangent-side checks in `_star_flank_geometry` are load-bearing

@@ -12,7 +12,7 @@
 | 0.2 | pyyaml 설치 + requirements 핀 | S | headless | ✅ | (this) |
 | 0.3 | 3D 골든 베이스라인 자동화 | M | headless | ✅ | (this) — 68행 완주 ×2, 각 ~5 s, 절단 불필요 |
 | 0.4 | 복셀 캡 → 경고+동의 정책 (D11) | S | USER | ✅ 코드완료, GUI 확인 대기 | (this) — 96 B/cell 실측 |
-| 1.1 | propellant.py + 내장 라이브러리 | M | headless | ⬜ | |
+| 1.1 | propellant.py + 내장 라이브러리 | M | headless | ✅ | (this) — Nakka 3종+legacy; MIT/RCS는 3.1로 이월 |
 | 1.2 | 3D 스택 propellant 스레딩 (비트 동일) | M | headless | ⬜ | |
 | 1.3 | erosive_enabled 기본 OFF (물리 변경) | S | USER | ⬜ | |
 | 1.4 | GUI 최소 노출 (추진제 콤보 + erosive 체크) | S | USER | ⬜ | |
@@ -175,14 +175,20 @@ propellantExtra{particleFraction, cs, sigmaP, tRef}, hardware{...}, testdata{...
 dxf→Custom Grain(폴리곤 export) 등), 반경→직경 변환, 미지 키는 `_ric_raw` passthrough로 무손실 왕복.
 대응 불가 항목은 **경고 목록으로 명시** (무단 드롭 금지). 정확한 속성명은 Phase 3에서 클론 소스로 확정.
 
-**핵심 클래스** (`propellant.py` / `motor.py`):
-- `PropellantTab(min_pressure, max_pressure, a, n, k, t, m)` → 파생 `r_gas=8314/m`, `c_star_ideal` (기존 `ballistics.c_star_ideal` 공식).
-- `Propellant(name, density, tabs, particle_fraction=0, cs=0, sigma_p=0, t_ref=293.15)`;
-  `get_tab(p)` nearest-tab fallback + out_of_range 알림; `burn_rate(p, t_grain)` = $a\,e^{\sigma_p(T_g-T_{ref})}p^n$.
-- 내장: **Nakka - KNSB** (ρ=1750, 5탭 — 아래 표), Nakka - KNDX(ρ=1785, 5탭), KNSU, MIT/RCS 등
-  openMotor staging 전체(Phase 3 클론의 `uilib/defaults.py`에서 값 추출), **KNSB (legacy)**:
-  단일 탭 ρ=1841, a_SI=5.13e-3/(1e6)^0.32≈6.167e-5, n=0.32, k=1.13, t=1600, m=8314/200=41.57
-  (+ 문서에 cstarEff 0.976) — 현행 상수 완전 보존용.
+**핵심 클래스** (`propellant.py` / `motor.py`) — Step 1.1 구현 확정 사항:
+- `c_star_ideal(gamma, r_gas, t0)`가 `ballistics.py`에서 **propellant.py로 이동**(ballistics는 재수출).
+  openMotor의 역수 형태와 대수적으로 동일함을 테스트로 확인. `R_UNIVERSAL=8314.0` (openMotor의 절단값; CODATA 8314.462 아님 — 패리티 우선).
+- `PropellantTab(min_pressure, max_pressure, a, n, k, t, m)` → 파생 `r_gas=8314/m`, `c_star_ideal`,
+  `burn_rate(p)` (ndarray 지원, 음압 클램프), `contains(p)` (openMotor의 **엄격 부등호**).
+- `Propellant(name, density, tabs)`; `get_tab(p)` = 포함 탭 또는 **최근접 탭 fallback**(경계 동점은 하위 탭),
+  `in_range(p)` (False면 외삽 경고 대상), `burn_rate(p)`.
+  σp/particle_fraction 등 확장 필드는 `.rsim`의 `propellantExtra` 블록으로 분리되므로 **Phase 6.2에서 추가**
+  (1.1에 선행 도입하지 않음 — 미사용 필드 배제).
+- 내장 4종: **Nakka - KNSB**(ρ=1750, 5탭, 기본값), Nakka - KNDX(ρ=1785, 5탭), Nakka - KNSU(단일 탭),
+  **KNSB (legacy)**: 단일 탭 ρ=1841, a_SI=burn_rate_coefficient_si(5.13, 0.32), n=0.32, k=1.13, t=1600,
+  m=8314/200=41.57 (IEEE-754 정확 왕복 확인) → legacy c*_ideal = **891.440 m/s** (이전 문서의 891.2/891.24는 부정확).
+- **MIT/RCS 16종은 Phase 3.1로 이월**: 두 차례의 독립 웹 조사가 밀도·T0에서 불일치(예: Cherry Limeade
+  1670 vs 1680 kg/m³, T0 2800 vs 3500 K). 핀 고정 클론의 `uilib/defaults.py`를 디스크에서 직접 읽어 전사할 것.
 
 Nakka - KNSB 5탭 (SI; k=1.1361, t=1520, m=39.9 공통):
 
@@ -222,8 +228,9 @@ Nakka - KNSB 5탭 (SI; k=1.1361, t=1520, m=39.9 공통):
   **Gate: USER** (대형 그리드 다이얼로그 확인).
 
 ### Phase 1 — 추진제 모델
-- **1.1 (M)** `propellant.py` + 내장 라이브러리 + `tests/test_propellant.py`
-  (legacy 탭이 `burn_rate_m_per_s`와 1e-12 일치, c*≈891.24, 탭 경계/범위 밖 fallback, 음수 n 탭 sanity). Gate: headless.
+- **1.1 (M)** ✅ `propellant.py` + 내장 4종 + `tests/test_propellant.py` 14개
+  (legacy 탭이 `burn_rate_m_per_s`와 1e-12 일치, c*_ideal=891.440, 탭 경계 하위탭 승, 범위 밖 최근접 fallback,
+  n<0 탭 sanity, openMotor 역수형 c* 대수 동등성). Gate: headless.
 - **1.2 (M)** 3D 스택에 `propellant=` 스레딩 (`SimulationState`/`run_simulation`; 레거시 kwargs 우선 유지,
   매크로 스텝마다 현재 pc로 탭 갱신). **수용 기준: 0.3 골든과 비트 동일.** Gate: headless.
 - **1.3 (S, 물리 변경)** `erosive_enabled=False` 기본 (OFF 시 균일 r(Pc), g=0, p=pc). ON은 골든 비트 동일.
@@ -244,8 +251,10 @@ Nakka - KNSB 5탭 (SI; k=1.1361, t=1520, m=39.9 공통):
   `.gitignore`에 클론+venv-om 추가. **참조 모터 10종**: BATES 단일 / BATES 3단 스택 / BATES inhibited Both /
   6포인트 star / finocyl / moon / rod&tube / C-slot / end burner / KNDX 탭 경계 통과 BATES.
   동시에 `docs/openmotor_notes.md` 작성: 이그나이터·첫/끝 샘플 의미론, 탭 선택 압력, per-grain massFlux 정의,
-  endburner 최전방 규칙, 정확한 속성명(→ ric.py 매핑 수정), EndBurner/Conical 공식, 20종 추진제 값 전체 추출
-  (→ propellant.py 라이브러리 보강 커밋). Gate: headless.
+  endburner 최전방 규칙, 정확한 속성명(→ ric.py 매핑 수정), EndBurner/Conical 공식.
+  **필수 이월 작업**: `uilib/defaults.py`를 클론 디스크에서 직접 파싱해 MIT/RCS 16종 추진제를 `propellant.py`의
+  `BUILTIN_PROPELLANTS`에 전사(웹 조사 값 불일치로 1.1에서 보류). 동시에 config 기본값(maxMassFlux 등 —
+  1406.5/1408.7 조사 불일치)도 소스에서 확정해 §4 스키마를 정정할 것. Gate: headless.
 
 ### Phase 4 — 0D 엔진
 - **4.1 (L)** `regression2d.py` + `grain_shapes.EndBurnerGrainParams`(0D 전용):
