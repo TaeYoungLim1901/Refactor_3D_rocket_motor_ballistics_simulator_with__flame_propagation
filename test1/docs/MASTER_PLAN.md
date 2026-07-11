@@ -4,11 +4,12 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: **Step 5.2** (단일 창 전환 + run_0d 워커 경로)
+## ▶ 다음에 할 일: **Step 5.2 USER 게이트 (대형)** → 통과 시 Step 5.3
 
-**Phase 4 완료** (4.1~4.5, parity_report 승인됨). **4.5·5.1 게이트 통과**: 사용자가 GUI에서
-File 메뉴·타이틀·물리 변경을 확인했고, `.ric` 상호운용은 핀 클론의 실제 saveFile/loadFile로
-교차 검증됨(양방향 로드 + 전체 순환 시뮬레이션 비트 동일 — 아래 5.1 항목).
+**Phase 4 완료** (4.1~4.5, parity_report 승인됨). 5.1 게이트 통과. **5.2 코딩 완료, GUI 확인 대기**:
+단일 창(좌 에디터 / 우 Results·Statistics·3D View·Theory 탭), 그레인 리스트(0D 멀티그레인),
+엔진 콤보(3d/0d_qs/0d_ode — GUI에서 0D 최초 노출), VTK lazy(3D View 체크박스가 첫 기동).
+확인 항목: 3D 기본 런(체크박스 켠 뒤), 0D 두 엔진 런, 그레인 Add/Edit/스택, File 메뉴 왕복.
 
 > **프로젝트 제1 목적 (사용자 재확인)**: openMotor를 베끼는 것이 아니라, openMotor 같은
 > 공신력 있는 시뮬레이션을 참조하여 **이상적 조건 하의 현실을 가장 정확하게 묘사**하는 것.
@@ -30,7 +31,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 `burnout_web_thres = 2.54e-5`, 종료는 피크 추력의 0.1%, 첫 샘플 `force = 0`,
 `mass` 채널의 한 스텝 지연, `FmmGrain.faceArea`의 savgol 평활.
 
-현재 상태: 테스트 **339개 통과**, 3D 골든 3종(4.5에서 재생성) + openMotor 골든 10종.
+현재 상태: 테스트 **365개 통과**, 3D 골든 3종(4.5에서 재생성) + openMotor 골든 10종.
 
 ## 상태 체크리스트
 
@@ -58,7 +59,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 4.4 | 0D transient-ODE 변형 (보존형; QS 대비 −1.6/−2.7%) | M | USER(Phase말) | ✅ | |
 | 4.5 | **3D 챔버 ODE 보존형화** (물리 변경, 골든 재생성) | S | USER | ✅ 확인됨 | |
 | 5.1 | 문서 컨트롤러 + 메뉴바 + **.ric 실물 상호운용** | M | USER | ✅ 확인됨 | |
-| 5.2 | 단일 창 전환 + run_0d 워커 경로 | L | USER | ⬜ | |
+| 5.2 | 단일 창 전환 + run_0d 워커 경로 + 그레인 리스트 | L | USER | ✅ **← GUI 확인 대기** | |
 | 5.3 | 채널 셀렉터 + 타임 슬라이더 + 그레인 이미지 | M | USER | ⬜ | |
 | 5.4 | 추진제 편집기 + 단위 환경설정 | M | USER | ⬜ | |
 | 5.5 | Undo/Redo + Theory/About + CSV/ENG export (+.bsx 선택) | M | USER | ⬜ | |
@@ -619,11 +620,25 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   (rsim.loads도 동일). **핀 클론의 실제 saveFile/loadFile로 교차 검증**: 양방향 로드 성공 +
   전체 순환(우리 export → openMotor 시뮬 vs 우리 0d_qs) peak Pc·역적·샘플 수 **정확히 0 차이**.
   테스트 339개.
-- **5.2 (L)** 단일 창 전환: `main_window.py` 재작성, `motor_panel/grain_forms/editor_dialogs` 신설,
-  `sim_worker.run_0d`(워커 스레드 전체 실행, progress/sim0d_done 시그널; 기존 3D 경로·payload 키 불변).
-  우측: Results/Statistics/3D View(체크박스 최초 활성 시 **lazy 생성** — 0D 사용자는 VTK 미기동, offscreen 테스트 가능).
-  3D 체크 시 그레인 1개 제한(Phase 7까지, 알림 표시). 물리 무변경.
-  검증: offscreen 스모크(3D 탭 제외) + 네이티브 무이벤트루프 스크립트(`tools/gui_smoke_native.py`). **Gate: USER (대형)**.
+- **5.2 (L, 완료)** 단일 창 전환: `main_window.py` 재작성(QSplitter — 좌 QScrollArea(MotorPanel) /
+  우 Results·Statistics·3D View·Theory 탭), `motor_panel/grain_forms/editor_dialogs` 신설,
+  `param_panel.py` **삭제**(어댑터 API가 MotorPanel로 이주 — document.py는 duck-typing이라 무변경).
+  `sim_worker.run_0d`: 0D는 워커에서 **통짜 실행** 후 `sim0d_done` 단일 payload(채널 테이블 + 알림 +
+  요약 스칼라 + port_area0). progress 시그널은 생략 — 0D 전체 런이 1초 미만이라 표시할 진행이 없다.
+  기존 3D 경로·payload 키 불변(`worker_config_from_motor`가 MotorConfig에서 파생 — 단일 config 경로).
+
+  **GUI에서 0D 엔진 최초 노출**: 엔진 콤보(3d/0d_qs/0d_ode), 엔진별 위젯 게이팅(voxel/dt_macro/
+  max_time/erosive/점화모드=3D 전용, timestep=0D 전용, 점화기=3d+0d_ode — 0d_qs는 챔버 상태가 없다).
+  **그레인 리스트**(Add/Edit/Remove/Up/Down + 코어 윤곽 CSV): 0D 스택 지원, endburner 포함 전 형상 제공.
+  엔진이 못 도는 모터는 편집기가 아니라 `motor.validate()`가 Start에서 거부(3D 다중 그레인/endburner).
+  `GrainForm.grain()/set_grain()`이 새 왕복 경계(지름×2·g↔kg; m↔mm ulp 때문에 rel 1e-9 비교).
+
+  **VTK lazy**: main_window이 viz_panel을 모듈 레벨에서 임포트하지 않음 — 3D View 탭 체크박스의 첫
+  토글이 임포트(`_enable_viz`). 결과: **main_window이 offscreen 임포트 가능** →
+  `test_gui_main_window.py`가 큐잉된 워커 왕복 0D 런 2종을 end-to-end로 돌리고, GUI 경로에서
+  0d_ode 플래토 < 0d_qs(0.5~5%)를 물리 검증. 프레임 캐시는 viz 활성 시에만(켜기 전 시작한 런은 미기록).
+  VTK 기동 자체는 `tools/gui_smoke_native.py`(네이티브, 무이벤트루프: 3D 3스텝+캐시+pause+0D 런까지 확인).
+  물리 무변경(전 스위트 365개 통과, 골든 비트 동일). **Gate: USER (대형)**.
 - **5.3 (M)** 결과 영역: 서브플롯별 채널 콤보(2×2 유지), 타임 슬라이더(0D: 샘플 인덱스+그레인 이미지+커서선;
   3D: viz 재생 프레임), `grain_image_panel.py`(그레인별 후퇴 맵 imshow + 슬라이더 web contour). **Gate: USER**.
 - **5.4 (M)** 추진제 편집기(내장 읽기전용 + 사용자 추진제 영속, 탭 테이블 + r(P) 미리보기 그래프) +

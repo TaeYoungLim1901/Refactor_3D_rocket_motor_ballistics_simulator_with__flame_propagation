@@ -190,7 +190,7 @@ class RsimExtras:
     # follows from these two and the grain envelope -- but it does not determine
     # them, so a document that carried only vc_extra could not restore the bore
     # the user typed. Zero means "unset": the chamber hugs the grain, and
-    # ParamPanel.apply_motor_config folds any vc_extra into the length. Both are
+    # MotorPanel.apply_motor_config folds any vc_extra into the length. Both are
     # optional, so a pre-5.1 .rsim still loads (dataclass defaults fill in).
     chamber_diameter: float = 0.0            # m, inner bore
     chamber_length: float = 0.0              # m

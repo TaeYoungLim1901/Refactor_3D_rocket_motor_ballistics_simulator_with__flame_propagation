@@ -1,10 +1,10 @@
 """The open-document controller: what File > New/Open/Save/Import is.
 
-One `MotorDocument` sits between the menu bar and the ParamPanel. It owns the
+One `MotorDocument` sits between the menu bar and the motor panel. It owns the
 current file path and the unsaved-changes flag, runs the file dialogs, and
-routes a load through `ParamPanel.apply_motor_config` and a save through
-`ParamPanel.to_motor_config`. The panel knows nothing about files; the file
-formats (`fileio/`) know nothing about Qt. This is the only place the two meet.
+routes a load through the panel's `apply_motor_config` and a save through its
+`to_motor_config`. The panel knows nothing about files; the file formats
+(`fileio/`) know nothing about Qt. This is the only place the two meet.
 
 Two file kinds:
   * `.rsim` -- our own document, a superset. New/Open/Save/Save As.
@@ -31,7 +31,7 @@ _RIC_FILTER = "openMotor motor (*.ric)"
 
 
 class MotorDocument(QObject):
-    """Wraps a ParamPanel with New/Open/Save/Import/Export. `dialog_parent` is
+    """Wraps the motor panel with New/Open/Save/Import/Export. `dialog_parent` is
     the widget file dialogs and message boxes anchor to (the main window)."""
 
     changed = Signal()   # path or dirty flag moved; the window retitles

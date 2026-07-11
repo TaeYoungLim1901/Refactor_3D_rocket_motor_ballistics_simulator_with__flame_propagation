@@ -3,20 +3,60 @@
 Lives on a QThread (see main_window.py). Only ever touches numpy/numba
 objects (SimulationState); never touches PyVista or Matplotlib widgets --
 results are marshaled back to the main thread as plain data via step_done.
+
+Two run modes share the thread:
+  * the 3D engine steps macro-step by macro-step (configure + run_step, the
+    re-arm chain in main_window) so the GUI can plot live and pause;
+  * the 0D engines run WHOLESALE in run_0d -- a full burn takes well under a
+    second, so there is nothing to pause, and the whole channel table comes
+    back in one sim0d_done payload.
 """
 
 from PySide6.QtCore import QObject, Signal, Slot
 
+from rocket_sim import sim0d
 from rocket_sim.ballistics import SimulationState
+from rocket_sim.regression2d import regression_for
 
 
 class SimWorker(QObject):
     step_done = Signal(dict)
+    sim0d_done = Signal(dict)
 
     def __init__(self):
         super().__init__()
         self.sim = None
         self.dt_macro = 0.05
+
+    @Slot(object)
+    def run_0d(self, motor_config):
+        """Run a 0D engine (motor_config.rsim.engine picks which) start to
+        finish and emit the result as plain data: the channel dict (lists of
+        floats / per-grain lists), stringified alerts, and the summary scalars
+        the stats panel wants. Never raises -- run_0d reports geometry errors
+        through alerts with success=False."""
+        result = sim0d.run_0d(motor_config)
+        payload = {
+            "success": result.success,
+            "alerts": [str(alert) for alert in result.alerts],
+            "channels": result.channels,
+        }
+        if result.success:
+            # Initial aft port area for the stats panel's port/throat ratio.
+            # None for an end burner (it has no port). Rebuilt here rather than
+            # threaded out of run_0d -- the engine's API stays engine-shaped.
+            aft = motor_config.grains[-1]
+            port_area0 = regression_for(
+                aft.type, aft.to_params(), aft.inhibited_ends,
+                motor_config.settings.map_dim).port_area(0.0)
+            payload.update(
+                burn_time=result.burn_time(),
+                impulse=result.impulse(),
+                propellant_mass=result.propellant_mass(),
+                peak_mass_flux=result.peak_mass_flux(),
+                port_area0=port_area0,
+            )
+        self.sim0d_done.emit(payload)
 
     @Slot(dict)
     def configure(self, config):

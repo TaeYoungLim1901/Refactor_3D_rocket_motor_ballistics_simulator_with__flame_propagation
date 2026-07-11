@@ -1,15 +1,15 @@
-"""The motor document: ParamPanel adapters + the File-menu controller (Step 5.1).
+"""The motor document: MotorPanel adapters + the File-menu controller.
 
-Offscreen-safe: `param_panel` and `document` pull in Qt but not VTK, so this
-runs under QT_QPA_PLATFORM=offscreen. `main_window` (which owns the menu bar)
-imports viz_panel and cannot -- its menu is thin wiring over MotorDocument, and
-MotorDocument is what is exercised here, with the file dialogs monkeypatched.
+Offscreen-safe: `motor_panel` and `document` pull in Qt but not VTK. Since 5.2
+the panel edits a grain LIST, so a multi-grain document round-trips instead of
+warning, and an end burner displays instead of raising (whether the chosen
+ENGINE can run it is motor.validate()'s call, reported at Start).
 
-The load-bearing claim is the round trip: a motor built in the panel, written to
-`.rsim` and read back, must restore every widget to the same value. The adapters
-are the only place the diameter/radius and g/kg boundaries are crossed in both
-directions, so a sign or factor error there is silent until a user reopens a
-saved file and finds a different motor.
+The load-bearing claim is unchanged from 5.1: a motor built in the panel,
+written to `.rsim` and read back, must restore identically. The adapters are
+the only place the diameter/radius and g/kg boundaries are crossed in both
+directions, so a factor error there is silent until a user reopens a file and
+finds a different motor.
 """
 
 import dataclasses
@@ -21,12 +21,12 @@ import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from rocket_sim import grain_shapes
 from rocket_sim.fileio import rsim
 from rocket_sim.gui import document as document_module
 from rocket_sim.gui.document import MotorDocument
-from rocket_sim.gui.param_panel import ParamPanel
+from rocket_sim.gui.motor_panel import MotorPanel
 from rocket_sim.motor import GrainSpec, MotorConfig, default_motor
-from rocket_sim import grain_shapes
 
 
 @pytest.fixture(scope="module")
@@ -36,120 +36,131 @@ def app():
 
 @pytest.fixture
 def panel(app):
-    return ParamPanel()
+    return MotorPanel()
 
 
 def _fingerprint(config):
-    """Everything a round trip must preserve, order-independent."""
+    """Everything a round trip must preserve."""
     return (
-        [(g.type, g.properties) for g in config.grains],
+        [(g.type, g.properties, g.inhibited_ends) for g in config.grains],
         dataclasses.asdict(config.nozzle),
         dataclasses.asdict(config.rsim),
+        config.settings.timestep,
         config.propellant.name,
     )
 
 
+def _grain(shape, **kwargs):
+    cls, _ = __import__("rocket_sim.motor", fromlist=["GRAIN_TYPES"]).GRAIN_TYPES[shape]
+    return GrainSpec.from_params(shape, cls(**kwargs))
+
+
 # -- adapters --------------------------------------------------------------
 
-def test_the_panel_reports_the_three_d_engine(panel):
+def test_the_panel_defaults_to_the_three_d_engine(panel):
     config = panel.to_motor_config()
     assert config.rsim.engine == "3d"
     assert len(config.grains) == 1
     assert config.grains[0].type == "bates"
 
 
-@pytest.mark.parametrize("setup", [
-    lambda p: None,                                              # bates default
-    lambda p: (p.shape_combo.setCurrentText("star"),
-               p.star_points.setValue(7),
-               p.star_fillet_radius.setValue(2.0)),
-    lambda p: (p.shape_combo.setCurrentText("moon"),
-               p.moon_core_offset.setValue(6.0)),
-    lambda p: (p.shape_combo.setCurrentText("conical"),
-               p.conical_fwd_diameter.setValue(14.0),
-               p.conical_aft_diameter.setValue(26.0)),
-    lambda p: (p.shape_combo.setCurrentText("cgrain"),           # a mask shape
-               p.cgrain_slot_width.setValue(10.0)),
-    lambda p: (p.shape_combo.setCurrentText("rodtube"),
-               p.rod_diameter.setValue(18.0)),
-])
-def test_the_panel_survives_a_round_trip_through_rsim(panel, app, tmp_path, setup):
-    """panel -> config -> .rsim -> config -> panel -> config, comparing the two
-    configs. Exercises one shape per parameter set, plus every scalar the
-    adapters convert."""
-    setup(panel)
-    panel.outer_diameter.setValue(72.0)
-    panel.length.setValue(110.0)
-    panel.chamber_inner_diameter.setValue(90.0)
-    panel.chamber_length.setValue(130.0)
+@pytest.mark.parametrize("grains", [
+    [_grain("bates", outer_radius=0.036, core_radius=0.011, length=0.110)],
+    [_grain("star", outer_radius=0.030, core_radius=0.008, point_radius=0.018,
+            star_points=7, fillet_radius=0.001, length=0.100)],
+    [_grain("moon", outer_radius=0.030, core_radius=0.010, core_offset=0.006,
+            length=0.100)],
+    [_grain("conical", outer_radius=0.030, forward_core_radius=0.007,
+            aft_core_radius=0.013, length=0.100)],
+    # the 0D headline: a stack, mixed shapes, mixed inhibitors
+    [dataclasses.replace(_grain("bates", outer_radius=0.030, core_radius=0.010,
+                                length=0.100), inhibited_ends="Top"),
+     _grain("cgrain", outer_radius=0.030, slot_width=0.008, slot_offset=0.001,
+            length=0.080),
+     _grain("rodtube", outer_radius=0.030, rod_radius=0.008, core_radius=0.016,
+            length=0.090)],
+], ids=["bates", "star", "moon", "conical", "stack3-mixed"])
+def test_the_panel_survives_a_round_trip_through_rsim(panel, tmp_path, grains):
+    """panel -> config -> .rsim -> config -> panel -> config. The grain list
+    plus every scalar the adapters convert."""
+    base = panel.to_motor_config()
+    base.grains = grains
+    base.rsim.chamber_diameter = 0.090
+    base.rsim.chamber_length = 0.400
+    panel.apply_motor_config(base)
+
     panel.igniter_mass.setValue(4.5)
     panel.div_half_angle.setValue(13.0)
     panel.cstar_eff.setValue(0.95)
+    panel.timestep_0d.setValue(0.02)
     panel.propellant_combo.setCurrentText("Nakka - KNDX")
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_qs"))
     before = panel.to_motor_config()
+    assert before is not None
 
     path = tmp_path / "motor.rsim"
     rsim.save(before, path)
 
-    other = ParamPanel()
+    other = MotorPanel()
     assert other.apply_motor_config(rsim.load(path)) == []
     assert _fingerprint(other.to_motor_config()) == _fingerprint(before)
 
 
-def test_the_dxf_polygon_survives_the_round_trip(panel, app, tmp_path):
-    """The one grain whose parameter is an array, not a scalar: apply must put
-    the polygon back on the panel so a re-export carries it."""
+def test_a_multi_grain_document_is_kept_not_warned_about(panel):
+    """5.1 warned and showed only the first grain; the grain list ended that."""
+    config = default_motor()
+    config.grains.append(config.grains[0])
+    config.rsim.chamber_length = 0.300
+    warnings = panel.apply_motor_config(config)
+    assert warnings == []
+    assert len(panel.grains()) == 2
+
+
+def test_an_end_burner_displays_now(panel):
+    """5.1 raised (the old single-grain 3D panel had no tab for it). The list
+    shows it; running it on the 3D engine is refused by motor.validate at
+    Start, not by the editor."""
+    config = MotorConfig(grains=[GrainSpec.from_params(
+        "endburner", grain_shapes.EndBurnerGrainParams(outer_radius=0.030,
+                                                       length=0.100))])
+    warnings = panel.apply_motor_config(config)
+    assert warnings == []
+    assert panel.grains()[0].type == "endburner"
+    back = panel.to_motor_config()
+    assert back.grains[0].type == "endburner"
+
+
+def test_the_dxf_polygon_survives_the_round_trip(panel):
     polygon = np.array([[-0.01, -0.01], [0.01, -0.01], [0.01, 0.01], [-0.01, 0.01]])
     config = MotorConfig(grains=[GrainSpec.from_params(
         "dxf", grain_shapes.DxfGrainParams(outer_radius=0.03, length=0.1,
                                            polygon=polygon))])
-    warnings = panel.apply_motor_config(config)
-    assert warnings == []
+    assert panel.apply_motor_config(config) == []
     reexported = panel.to_motor_config()
     assert np.allclose(np.asarray(reexported.grains[0].properties["polygon"]), polygon)
 
 
 def test_chamber_dimensions_round_trip_when_larger_than_the_grain(panel):
-    panel.outer_diameter.setValue(60.0)
-    panel.length.setValue(100.0)
     panel.chamber_inner_diameter.setValue(80.0)
     panel.chamber_length.setValue(150.0)
     config = panel.to_motor_config()
     assert config.rsim.vc_extra > 0.0
 
-    other = ParamPanel()
+    other = MotorPanel()
     other.apply_motor_config(config)
     assert other.chamber_inner_diameter.value() == pytest.approx(80.0)
     assert other.chamber_length.value() == pytest.approx(150.0)
 
 
-def test_an_unset_chamber_hugs_the_grain_and_preserves_vc_extra(panel):
-    """A .ric carries no chamber, so chamber_diameter/length are 0. apply must
-    still land on a valid chamber (>= the grain) and give back the vc_extra."""
+def test_an_unset_chamber_hugs_the_stack_and_preserves_vc_extra(panel):
+    """A .ric carries no chamber: hug the stack's widest OD and absorb any
+    vc_extra as added length, to within the widget's 0.01 mm quantization."""
     config = default_motor()          # chamber_diameter/length default to 0.0
     config.rsim.vc_extra = 5.0e-5
     panel.apply_motor_config(config)
     grain = config.grains[0].to_params()
     assert panel.chamber_inner_diameter.value() == pytest.approx(grain.outer_radius * 2e3)
-    # The extra volume came back as added length at the grain OD -- to within
-    # the chamber-length widget's 0.01 mm quantization (~2e-4 on this vc_extra).
     assert panel.to_motor_config().rsim.vc_extra == pytest.approx(5.0e-5, rel=1e-3)
-
-
-# -- adapter edge cases ----------------------------------------------------
-
-def test_extra_grains_are_reported_not_dropped_silently(panel):
-    config = default_motor()
-    config.grains.append(config.grains[0])
-    warnings = panel.apply_motor_config(config)
-    assert any("grains" in w for w in warnings)
-
-
-def test_a_grain_the_three_d_view_cannot_show_raises(panel):
-    config = MotorConfig(grains=[GrainSpec.from_params(
-        "endburner", grain_shapes.EndBurnerGrainParams(outer_radius=0.03, length=0.1))])
-    with pytest.raises(ValueError, match="endburner"):
-        panel.apply_motor_config(config)
 
 
 def test_a_non_builtin_propellant_is_reported_and_the_combo_is_left_alone(panel):
@@ -161,9 +172,7 @@ def test_a_non_builtin_propellant_is_reported_and_the_combo_is_left_alone(panel)
     assert panel.propellant_combo.currentText() == before
 
 
-def test_a_pre_5_1_rsim_without_chamber_fields_still_loads(panel, tmp_path):
-    """chamber_diameter/length were added in 5.1; older documents omit them and
-    must fall back to the dataclass defaults, not raise."""
+def test_a_pre_5_1_rsim_without_chamber_fields_still_loads(panel):
     doc = default_motor().to_dict()
     doc["rsim"].pop("chamber_diameter")
     doc["rsim"].pop("chamber_length")
@@ -176,8 +185,7 @@ def test_a_pre_5_1_rsim_without_chamber_fields_still_loads(panel, tmp_path):
 
 @pytest.fixture
 def wired(panel, monkeypatch):
-    """A document over `panel`, with the file dialogs stubbed. `answers` lets a
-    test script the discard prompt."""
+    """A document over `panel`, with the file dialogs stubbed."""
     doc = MotorDocument(panel, None)
     state = {"save_path": None, "open_path": None,
              "question": QMessageBox.Discard, "info": []}
@@ -204,25 +212,33 @@ def test_a_fresh_document_is_untitled_and_clean(wired):
 
 def test_editing_a_widget_marks_the_document_dirty(wired):
     doc, panel, _ = wired
-    panel.length.setValue(105.0)
+    panel.igniter_mass.setValue(4.0)
     assert doc.dirty
     assert doc.title().startswith("*")
 
 
+def test_editing_the_grain_list_marks_the_document_dirty(wired):
+    doc, panel, _ = wired
+    panel._grains.append(default_motor().grains[0])
+    panel._refresh_grain_list()
+    panel._mark_modified()
+    assert doc.dirty
+
+
 def test_save_as_then_open_restores_the_motor(wired, tmp_path):
     doc, panel, state = wired
-    panel.length.setValue(88.0)
+    panel.igniter_mass.setValue(5.5)
     state["save_path"] = str(tmp_path / "m.rsim")
 
     assert doc.save()                       # no path yet -> routes to save_as
     assert doc.path == state["save_path"]
-    assert not doc.dirty                     # saving clears dirty
+    assert not doc.dirty
     assert doc.title() == "m.rsim"
 
-    panel.length.setValue(40.0)             # diverge, then reopen
+    panel.igniter_mass.setValue(1.0)        # diverge, then reopen
     state["open_path"] = state["save_path"]
     assert doc.open()
-    assert panel.length.value() == pytest.approx(88.0)
+    assert panel.igniter_mass.value() == pytest.approx(5.5)
     assert not doc.dirty
 
 
@@ -235,9 +251,9 @@ def test_save_as_appends_the_extension(wired, tmp_path):
 
 
 def test_importing_a_ric_opens_untitled_in_openmotor_mode(wired, tmp_path):
-    """An imported .ric is a foreign motor: it opens with no path (Save writes
-    our .rsim, not a lossy re-export) and in the engine that reproduces
-    openMotor."""
+    """An imported .ric opens with no path (Save writes our .rsim, not a lossy
+    re-export) and in the engine that reproduces openMotor -- which the panel
+    now SHOWS, engine combo included."""
     doc, panel, state = wired
     from rocket_sim.fileio import ric
     ric.save(panel.to_motor_config(), tmp_path / "m.ric")
@@ -246,7 +262,8 @@ def test_importing_a_ric_opens_untitled_in_openmotor_mode(wired, tmp_path):
     assert doc.import_ric()
     assert doc.path is None                 # untitled
     assert not doc.dirty
-    assert panel.to_motor_config().rsim.engine == "3d"   # the panel is always 3D
+    assert panel.engine() == "0d_qs"
+    assert panel.to_motor_config().rsim.cstar_eff == 1.0
 
 
 def test_exporting_a_ric_reports_openmotor_caveats(wired, tmp_path):
@@ -254,21 +271,20 @@ def test_exporting_a_ric_reports_openmotor_caveats(wired, tmp_path):
     state["save_path"] = str(tmp_path / "out.ric")
     assert doc.export_ric()
     assert os.path.exists(state["save_path"])
-    # ric.to_dict always appends the "no .ric field for engine/igniter/..." note.
     assert state["info"]
 
 
 def test_new_offers_to_save_and_can_be_cancelled(wired):
     doc, panel, state = wired
-    panel.length.setValue(77.0)
+    panel.igniter_mass.setValue(7.0)
     assert doc.dirty
 
     state["question"] = QMessageBox.Cancel
-    assert not doc.new()                     # cancelled -> nothing happens
+    assert not doc.new()
     assert doc.dirty
-    assert panel.length.value() == pytest.approx(77.0)
+    assert panel.igniter_mass.value() == pytest.approx(7.0)
 
     state["question"] = QMessageBox.Discard
     assert doc.new()
     assert not doc.dirty
-    assert panel.length.value() == pytest.approx(100.0)   # default_motor
+    assert panel.igniter_mass.value() == pytest.approx(3.0)   # default_motor

@@ -1,0 +1,383 @@
+"""Per-grain editing form, extracted from the old ParamPanel (Step 5.2).
+
+One `GrainForm` edits one `motor.GrainSpec`: shape combo, the shared
+diameter/length fields, a per-shape parameter stack, the inhibited-ends combo,
+and the DXF loader. All bore/OD inputs are DIAMETERS (mm) -- the convention
+every motor drawing uses -- halved exactly once at the GrainSpec boundary; the
+backend dataclasses stay radius-based.
+
+The form knows nothing about engines. An end burner is offered here because the
+0D engines simulate it; whether the MOTOR can run (a 3D motor cannot take an
+end burner, or a second grain) is `motor.MotorConfig.validate`'s job, reported
+at Start rather than by hiding shapes.
+"""
+
+import os
+
+import numpy as np
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QLabel, QMessageBox,
+    QPushButton, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+)
+
+from rocket_sim.grain_shapes import (
+    BatesGrainParams,
+    CGrainParams,
+    ConicalGrainParams,
+    DGrainParams,
+    DxfGrainParams,
+    EndBurnerGrainParams,
+    FinocylGrainParams,
+    MoonGrainParams,
+    RodTubeGrainParams,
+    StarGrainParams,
+    XCoreGrainParams,
+    load_dxf_core_polygon,
+)
+from rocket_sim.motor import GRAIN_TYPES, INHIBITED_ENDS, GrainSpec
+
+MM = 1.0e-3
+
+# Combo order. Every GRAIN_TYPES key appears (a pinned test): the 0D engines
+# run all of them, and motor.validate() reports what the 3D engine cannot.
+SHAPE_ORDER = ("bates", "star", "finocyl", "moon", "xcore", "cgrain",
+               "dgrain", "rodtube", "conical", "endburner", "dxf")
+
+
+def spin(lo, hi, default, decimals=2):
+    box = QDoubleSpinBox()
+    box.setRange(lo, hi)
+    box.setDecimals(decimals)
+    box.setValue(default)
+    return box
+
+
+class GrainForm(QWidget):
+    """Edits one grain. `changed` fires on any widget edit (the dialog uses it
+    only indirectly; the panel's dirty tracking runs through list mutations)."""
+
+    changed = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        form = QFormLayout()
+        layout.addLayout(form)
+
+        self.shape_combo = QComboBox()
+        self.shape_combo.addItems(SHAPE_ORDER)
+        form.addRow("Shape", self.shape_combo)
+
+        self.outer_diameter = spin(2.0, 400.0, 60.0)
+        self.length = spin(1.0, 500.0, 100.0)
+        form.addRow("Outer diameter (mm)", self.outer_diameter)
+        form.addRow("Length (mm)", self.length)
+
+        # -- per-shape stacks, one page per SHAPE_ORDER entry -----------------
+        self.bates_stack = QWidget()
+        bates_form = QFormLayout(self.bates_stack)
+        self.core_diameter = spin(1.0, 380.0, 20.0)
+        bates_form.addRow("Core diameter (mm)", self.core_diameter)
+
+        self.star_stack = QWidget()
+        star_form = QFormLayout(self.star_stack)
+        self.star_core_diameter = spin(1.0, 380.0, 16.0)
+        self.star_point_diameter = spin(1.0, 390.0, 36.0)
+        self.star_points = QSpinBox()
+        self.star_points.setRange(3, 12)
+        self.star_points.setValue(5)
+        self.star_fillet_radius = spin(0.0, 50.0, 0.0)
+        star_form.addRow("Core diameter (mm)", self.star_core_diameter)
+        star_form.addRow("Star point diameter (mm)", self.star_point_diameter)
+        star_form.addRow("Number of points", self.star_points)
+        star_form.addRow("Fillet radius (mm)", self.star_fillet_radius)
+
+        self.finocyl_stack = QWidget()
+        finocyl_form = QFormLayout(self.finocyl_stack)
+        self.fin_core_diameter = spin(1.0, 380.0, 20.0)
+        self.fin_count = QSpinBox()
+        self.fin_count.setRange(1, 16)
+        self.fin_count.setValue(6)
+        self.fin_width = spin(0.5, 100.0, 4.0)
+        self.fin_length = spin(0.5, 190.0, 10.0)
+        finocyl_form.addRow("Core diameter (mm)", self.fin_core_diameter)
+        finocyl_form.addRow("Fin count", self.fin_count)
+        finocyl_form.addRow("Fin width (mm)", self.fin_width)
+        finocyl_form.addRow("Fin length (mm)", self.fin_length)
+
+        self.moon_stack = QWidget()
+        moon_form = QFormLayout(self.moon_stack)
+        self.moon_core_diameter = spin(1.0, 380.0, 20.0)
+        self.moon_core_offset = spin(0.0, 190.0, 4.0)
+        moon_form.addRow("Core diameter (mm)", self.moon_core_diameter)
+        moon_form.addRow("Core offset (mm)", self.moon_core_offset)
+
+        self.xcore_stack = QWidget()
+        xcore_form = QFormLayout(self.xcore_stack)
+        self.xcore_slot_width = spin(0.5, 100.0, 8.0)
+        self.xcore_slot_length = spin(1.0, 390.0, 40.0)
+        xcore_form.addRow("Slot width (mm)", self.xcore_slot_width)
+        xcore_form.addRow("Slot length (mm)", self.xcore_slot_length)
+
+        self.cgrain_stack = QWidget()
+        cgrain_form = QFormLayout(self.cgrain_stack)
+        self.cgrain_slot_width = spin(0.5, 100.0, 8.0)
+        self.cgrain_slot_offset = spin(-190.0, 190.0, 0.0)
+        cgrain_form.addRow("Slot width (mm)", self.cgrain_slot_width)
+        cgrain_form.addRow("Slot offset (mm)", self.cgrain_slot_offset)
+
+        self.dgrain_stack = QWidget()
+        dgrain_form = QFormLayout(self.dgrain_stack)
+        self.dgrain_slot_offset = spin(0.5, 190.0, 15.0)
+        dgrain_form.addRow("Flat face offset (mm)", self.dgrain_slot_offset)
+
+        self.rodtube_stack = QWidget()
+        rodtube_form = QFormLayout(self.rodtube_stack)
+        self.rod_diameter = spin(1.0, 380.0, 16.0)
+        self.tube_bore_diameter = spin(2.0, 390.0, 32.0)
+        rodtube_form.addRow("Rod diameter (mm)", self.rod_diameter)
+        rodtube_form.addRow("Tube bore diameter (mm)", self.tube_bore_diameter)
+
+        self.conical_stack = QWidget()
+        conical_form = QFormLayout(self.conical_stack)
+        self.conical_fwd_diameter = spin(1.0, 380.0, 16.0)
+        self.conical_aft_diameter = spin(1.0, 380.0, 28.0)
+        conical_form.addRow("Forward core diameter (mm)", self.conical_fwd_diameter)
+        conical_form.addRow("Aft core diameter (mm)", self.conical_aft_diameter)
+
+        # An end burner is a solid cylinder burning on one face: no extra
+        # parameters beyond diameter and length, and no inhibitedEnds either
+        # (openMotor's EndBurningGrain has no such property; ric.py refuses to
+        # write one). The combo below is disabled for it.
+        self.endburner_stack = QWidget()
+        endburner_form = QFormLayout(self.endburner_stack)
+        endburner_form.addRow(QLabel("Burns on the aft face only."))
+
+        self._dxf_polygon = None
+        self._dxf_path = None
+        self.dxf_stack = QWidget()
+        dxf_form = QFormLayout(self.dxf_stack)
+        self.dxf_load_button = QPushButton("Load DXF core...")
+        self.dxf_remove_button = QPushButton("Remove DXF")
+        self.dxf_status = QLabel("No DXF loaded")
+        self.dxf_status.setWordWrap(True)
+        self.dxf_load_button.clicked.connect(self._load_dxf)
+        self.dxf_remove_button.clicked.connect(self._remove_dxf)
+        dxf_form.addRow(self.dxf_load_button)
+        dxf_form.addRow(self.dxf_remove_button)
+        dxf_form.addRow(self.dxf_status)
+        self._update_dxf_status()
+
+        self.shape_stack = QStackedWidget()
+        for name in SHAPE_ORDER:
+            self.shape_stack.addWidget(getattr(self, f"{name}_stack"))
+        form.addRow(self.shape_stack)
+        self.shape_combo.currentIndexChanged.connect(self.shape_stack.setCurrentIndex)
+        self.shape_combo.currentIndexChanged.connect(self._on_shape_changed)
+
+        self.inhibited_combo = QComboBox()
+        self.inhibited_combo.addItems(INHIBITED_ENDS)
+        self.inhibited_combo.setToolTip(
+            "Which end faces are bonded/inhibited. Honored by the 0D engines; "
+            "the 3D level set burns both ends and reports a warning instead.")
+        form.addRow("Inhibited ends", self.inhibited_combo)
+
+        for combo in (self.shape_combo, self.inhibited_combo):
+            combo.currentIndexChanged.connect(self._emit_changed)
+        for widget in (self.star_points, self.fin_count,
+                       self.outer_diameter, self.length, self.core_diameter,
+                       self.star_core_diameter, self.star_point_diameter,
+                       self.star_fillet_radius, self.fin_core_diameter,
+                       self.fin_width, self.fin_length, self.moon_core_diameter,
+                       self.moon_core_offset, self.xcore_slot_width,
+                       self.xcore_slot_length, self.cgrain_slot_width,
+                       self.cgrain_slot_offset, self.dgrain_slot_offset,
+                       self.rod_diameter, self.tube_bore_diameter,
+                       self.conical_fwd_diameter, self.conical_aft_diameter):
+            widget.valueChanged.connect(self._emit_changed)
+
+    def _emit_changed(self, *args):
+        self.changed.emit()
+
+    def _on_shape_changed(self, index):
+        # openMotor gives an end burner no inhibitedEnds, so neither do we.
+        self.inhibited_combo.setEnabled(SHAPE_ORDER[index] != "endburner")
+
+    # -- DXF ------------------------------------------------------------------
+
+    def _update_dxf_status(self):
+        loaded = self._dxf_polygon is not None
+        self.dxf_remove_button.setEnabled(loaded)
+        if not loaded:
+            self.dxf_status.setText("No DXF loaded")
+            return
+        r_max = float(np.hypot(self._dxf_polygon[:, 0],
+                               self._dxf_polygon[:, 1]).max()) * 1e3
+        name = os.path.basename(self._dxf_path) if self._dxf_path else "(polygon)"
+        self.dxf_status.setText(
+            f"Loaded: {name}\n{len(self._dxf_polygon)} pts, "
+            f"max radius {r_max:.1f} mm (set outer diameter > {2 * r_max:.0f} mm)")
+
+    def _load_dxf(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load DXF core outline", "", "DXF files (*.dxf)")
+        if not path:
+            return
+        try:
+            poly = load_dxf_core_polygon(path)
+        except Exception as exc:  # noqa: BLE001 -- ezdxf raises many parse errors
+            QMessageBox.warning(self, "DXF load failed", str(exc))
+            return
+        self._dxf_polygon = poly
+        self._dxf_path = path
+        self._update_dxf_status()
+        self._emit_changed()
+
+    def _remove_dxf(self):
+        self._dxf_polygon = None
+        self._dxf_path = None
+        self._update_dxf_status()
+        self._emit_changed()
+
+    # -- GrainSpec adapters ----------------------------------------------------
+
+    def grain(self):
+        """The widgets as a validated GrainSpec. Raises ValueError with a
+        user-readable message when the geometry is invalid or a DXF grain has
+        no polygon loaded."""
+        shape = self.shape_combo.currentText()
+        outer_radius = self.outer_diameter.value() * MM / 2.0
+        grain_length = self.length.value() * MM
+
+        if shape == "bates":
+            params = BatesGrainParams(
+                outer_radius=outer_radius,
+                core_radius=self.core_diameter.value() * MM / 2.0,
+                length=grain_length)
+        elif shape == "star":
+            params = StarGrainParams(
+                outer_radius=outer_radius,
+                core_radius=self.star_core_diameter.value() * MM / 2.0,
+                point_radius=self.star_point_diameter.value() * MM / 2.0,
+                star_points=self.star_points.value(),
+                fillet_radius=self.star_fillet_radius.value() * MM,
+                length=grain_length)
+        elif shape == "finocyl":
+            params = FinocylGrainParams(
+                outer_radius=outer_radius,
+                core_radius=self.fin_core_diameter.value() * MM / 2.0,
+                fin_count=self.fin_count.value(),
+                fin_width=self.fin_width.value() * MM,
+                fin_length=self.fin_length.value() * MM,
+                length=grain_length)
+        elif shape == "moon":
+            params = MoonGrainParams(
+                outer_radius=outer_radius,
+                core_radius=self.moon_core_diameter.value() * MM / 2.0,
+                core_offset=self.moon_core_offset.value() * MM,
+                length=grain_length)
+        elif shape == "xcore":
+            params = XCoreGrainParams(
+                outer_radius=outer_radius,
+                slot_width=self.xcore_slot_width.value() * MM,
+                slot_length=self.xcore_slot_length.value() * MM,
+                length=grain_length)
+        elif shape == "cgrain":
+            params = CGrainParams(
+                outer_radius=outer_radius,
+                slot_width=self.cgrain_slot_width.value() * MM,
+                slot_offset=self.cgrain_slot_offset.value() * MM,
+                length=grain_length)
+        elif shape == "dgrain":
+            params = DGrainParams(
+                outer_radius=outer_radius,
+                slot_offset=self.dgrain_slot_offset.value() * MM,
+                length=grain_length)
+        elif shape == "rodtube":
+            params = RodTubeGrainParams(
+                outer_radius=outer_radius,
+                rod_radius=self.rod_diameter.value() * MM / 2.0,
+                core_radius=self.tube_bore_diameter.value() * MM / 2.0,
+                length=grain_length)
+        elif shape == "conical":
+            params = ConicalGrainParams(
+                outer_radius=outer_radius,
+                forward_core_radius=self.conical_fwd_diameter.value() * MM / 2.0,
+                aft_core_radius=self.conical_aft_diameter.value() * MM / 2.0,
+                length=grain_length)
+        elif shape == "endburner":
+            params = EndBurnerGrainParams(
+                outer_radius=outer_radius, length=grain_length)
+        else:  # dxf
+            if self._dxf_polygon is None:
+                raise ValueError("load a DXF core outline first")
+            params = DxfGrainParams(
+                outer_radius=outer_radius, length=grain_length,
+                polygon=self._dxf_polygon)
+
+        _, validator = GRAIN_TYPES[shape]
+        if validator is not None:
+            validator(params)                # raises ValueError when invalid
+        inhibited = ("Neither" if shape == "endburner"
+                     else self.inhibited_combo.currentText())
+        return GrainSpec.from_params(shape, params, inhibited_ends=inhibited)
+
+    def set_grain(self, grain):
+        """The inverse of grain(): every widget from a GrainSpec. The per-shape
+        branches mirror the constructors above field for field."""
+        index = self.shape_combo.findText(grain.type)
+        if index < 0:
+            raise ValueError(f"unknown grain type {grain.type!r}")
+        self.shape_combo.setCurrentIndex(index)    # also flips the stack
+        params = grain.to_params()
+        self.outer_diameter.setValue(params.outer_radius * 2.0 / MM)
+        self.length.setValue(params.length / MM)
+        if grain.type != "endburner":
+            self.inhibited_combo.setCurrentText(grain.inhibited_ends)
+
+        shape = grain.type
+        if shape == "bates":
+            self.core_diameter.setValue(params.core_radius * 2.0 / MM)
+        elif shape == "star":
+            self.star_core_diameter.setValue(params.core_radius * 2.0 / MM)
+            self.star_point_diameter.setValue(params.point_radius * 2.0 / MM)
+            self.star_points.setValue(params.star_points)
+            self.star_fillet_radius.setValue(params.fillet_radius / MM)
+        elif shape == "finocyl":
+            self.fin_core_diameter.setValue(params.core_radius * 2.0 / MM)
+            self.fin_count.setValue(params.fin_count)
+            self.fin_width.setValue(params.fin_width / MM)
+            self.fin_length.setValue(params.fin_length / MM)
+        elif shape == "moon":
+            self.moon_core_diameter.setValue(params.core_radius * 2.0 / MM)
+            self.moon_core_offset.setValue(params.core_offset / MM)
+        elif shape == "xcore":
+            self.xcore_slot_width.setValue(params.slot_width / MM)
+            self.xcore_slot_length.setValue(params.slot_length / MM)
+        elif shape == "cgrain":
+            self.cgrain_slot_width.setValue(params.slot_width / MM)
+            self.cgrain_slot_offset.setValue(params.slot_offset / MM)
+        elif shape == "dgrain":
+            self.dgrain_slot_offset.setValue(params.slot_offset / MM)
+        elif shape == "rodtube":
+            self.rod_diameter.setValue(params.rod_radius * 2.0 / MM)
+            self.tube_bore_diameter.setValue(params.core_radius * 2.0 / MM)
+        elif shape == "conical":
+            self.conical_fwd_diameter.setValue(params.forward_core_radius * 2.0 / MM)
+            self.conical_aft_diameter.setValue(params.aft_core_radius * 2.0 / MM)
+        elif shape == "dxf":
+            self._dxf_polygon = params.polygon
+            self._dxf_path = None
+            self._update_dxf_status()
+
+
+def grain_summary(grain):
+    """One list-row description: '1. BATES  Ø60×100 mm' style."""
+    params = grain.to_params()
+    text = (f"{grain.type}  Ø{params.outer_radius * 2e3:.0f}"
+            f"×{params.length * 1e3:.0f} mm")
+    if grain.inhibited_ends != "Neither" and grain.type != "endburner":
+        text += f"  [inhibited: {grain.inhibited_ends}]"
+    return text

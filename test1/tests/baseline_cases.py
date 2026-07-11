@@ -2,7 +2,7 @@
 
 Shared by tools/gen_3d_baseline.py (writes the goldens) and
 tests/test_3d_regression.py (asserts against them), so the two can never
-drift apart. The parameters mirror the GUI defaults in param_panel.py --
+drift apart. The parameters mirror the GUI defaults in the GUI motor panel --
 the case a user actually sees on first launch.
 
 The goldens lock CURRENT behavior bit-for-bit. Regenerate them only from a
@@ -21,7 +21,7 @@ CHANNELS = ("t", "pc", "thrust", "ab", "vc", "m_gen", "m_out")
 
 MM = 1.0e-3
 
-# GUI defaults (param_panel.py): 60 mm OD / 100 mm long / 20 mm core BATES,
+# GUI defaults (the GUI motor panel): 60 mm OD / 100 mm long / 20 mm core BATES,
 # chamber hugging the grain (vc_extra = 0), 6.18 mm throat, 15.14 mm exit.
 _D_THROAT = 6.18 * MM
 _D_EXIT = 15.14 * MM

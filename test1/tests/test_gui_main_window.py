@@ -1,0 +1,137 @@
+"""MainWindow offscreen (Step 5.2) -- possible at all because VTK became lazy.
+
+Before 5.2 importing main_window pulled in viz_panel -> pyvista -> VTK, which
+crashes offscreen ("failed to get valid pixel format"), so the window had no
+automated coverage. Now viz_panel is imported inside the 3D-checkbox handler
+only, and everything else -- menu, tabs, document wiring, and the ENTIRE 0D run
+path through the worker thread -- runs under QT_QPA_PLATFORM=offscreen.
+
+The 3D-View activation itself (the one thing that does start VTK) is exercised
+by tools/gui_smoke_native.py on the native platform, per gui/CLAUDE.md.
+"""
+
+import os
+import time
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PySide6.QtWidgets import QApplication, QMenu
+
+from rocket_sim.gui import main_window as window_module
+from rocket_sim.gui.main_window import MainWindow, worker_config_from_motor
+from rocket_sim.motor import default_motor
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(app, monkeypatch):
+    monkeypatch.setattr(window_module.QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(window_module.QMessageBox, "information",
+                        staticmethod(lambda *a, **k: None))
+    w = MainWindow()
+    yield w
+    w.close()
+
+
+def test_the_window_builds_without_vtk(window):
+    assert window.viz_panel is None            # lazy: nothing imported VTK
+    tabs = [window.tabs.tabText(i) for i in range(window.tabs.count())]
+    assert tabs == ["Results", "Statistics", "3D View", "Theory"]
+    file_menu = window.menuBar().findChildren(QMenu)[0]
+    actions = [a.text() for a in file_menu.actions() if a.text()]
+    assert actions == ["&New", "&Open...", "&Save", "Save &As...",
+                       "&Import openMotor .ric...", "&Export openMotor .ric..."]
+    assert window.windowTitle().startswith("Untitled")
+
+
+def test_the_worker_config_keys_are_the_pre_5_2_contract():
+    """gui/CLAUDE.md: payload/config keys are append-only. The 3D worker dict
+    must keep every key the old ParamPanel.get_config produced."""
+    config = default_motor()
+    cfg = worker_config_from_motor(config)
+    assert set(cfg) >= {
+        "shape", "params", "propellant", "erosive_enabled", "ignition_mode",
+        "ignition_height_pct", "voxel_size", "dt_macro", "max_time", "At",
+        "epsilon", "vc_extra", "igniter_mass", "igniter_burn_time", "cd",
+        "cstar_eff", "nozzle_eff", "div_angle_deg", "throat_length"}
+    assert cfg["At"] == pytest.approx(config.nozzle.throat_area)
+    assert cfg["epsilon"] == pytest.approx(config.nozzle.expansion_ratio)
+
+
+def _pump_until(app, predicate, timeout=30.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+@pytest.mark.parametrize("engine", ["0d_qs", "0d_ode"])
+def test_a_zero_d_run_crosses_the_worker_thread_end_to_end(app, window, engine):
+    """The real signal path: Start -> run_0d_requested (queued to the worker
+    thread) -> sim0d.run_0d -> sim0d_done (queued back) -> plots + statistics.
+    Not a slot called directly -- the queued round trip is the thing 5.2 added.
+    """
+    panel = window.motor_panel
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData(engine))
+    window.start()
+    assert not panel.start_button.isEnabled()      # disabled while running
+
+    assert _pump_until(app, lambda: panel.start_button.isEnabled()), \
+        "sim0d_done never came back from the worker thread"
+    assert len(window.plot_panel.t_data) > 30
+    assert max(window.plot_panel.pc_data) > 1.0     # MPa, a real burn
+    assert window._history["ab"][1] > 0.0
+    # the stats tab is populated (its export button arms only on real data)
+    assert window.stats_panel._export_btn.isEnabled()
+
+
+def test_the_transient_engine_reads_lower_than_quasi_steady(app, window):
+    """The physics carries into the GUI: the 0d_ode plateau sits below 0d_qs
+    by design (parity_report section 5). Peak Pc must differ by 1-4%."""
+    peaks = {}
+    panel = window.motor_panel
+    for engine in ("0d_qs", "0d_ode"):
+        panel.engine_combo.setCurrentIndex(panel.engine_combo.findData(engine))
+        window.start()
+        assert _pump_until(app, lambda: panel.start_button.isEnabled())
+        peaks[engine] = max(window.plot_panel.pc_data)
+    drop = 1.0 - peaks["0d_ode"] / peaks["0d_qs"]
+    assert 0.005 < drop < 0.05
+
+
+def test_a_three_d_run_with_two_grains_is_refused_with_a_message(window, monkeypatch):
+    messages = []
+    monkeypatch.setattr(window_module.QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: messages.append(a[2])))
+    panel = window.motor_panel
+    panel._grains.append(panel._grains[0])
+    panel._refresh_grain_list()
+    panel.chamber_length.setValue(220.0)
+    assert panel.engine() == "3d"
+    window.start()
+    assert messages and "one grain" in messages[0]
+    assert not window._running
+
+
+def test_an_end_burner_on_the_three_d_engine_is_refused(window, monkeypatch):
+    messages = []
+    monkeypatch.setattr(window_module.QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: messages.append(a[2])))
+    from rocket_sim import grain_shapes
+    from rocket_sim.motor import GrainSpec
+    panel = window.motor_panel
+    panel._grains = [GrainSpec.from_params("endburner",
+        grain_shapes.EndBurnerGrainParams(outer_radius=0.030, length=0.100))]
+    panel._refresh_grain_list()
+    window.start()
+    assert messages and "0d" in messages[0].lower()
+    assert not window._running

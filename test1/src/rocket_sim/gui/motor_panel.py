@@ -1,0 +1,574 @@
+"""Left-side motor editor of the single-window GUI (Step 5.2).
+
+Replaces the old single-grain ParamPanel. The motor is edited as a DOCUMENT:
+a grain list (the 0D engines simulate stacks; the 3D engine still takes one
+grain and `motor.validate()` says so at Start), the nozzle, the propellant,
+the chamber, and the run settings -- including, for the first time in the GUI,
+the ENGINE choice: the 3D level set, the 0D quasi-steady closure (openMotor's),
+or the 0D transient chamber ODE.
+
+The document adapters keep the contract 5.1 established: `to_motor_config()`
+validates exactly what a run validates, `apply_motor_config()` is its inverse,
+and `config_changed` feeds both the document's dirty flag and the panel's own
+must-reconfigure flag. gui/document.py runs against this panel unchanged.
+
+All bore/OD widgets are diameters (mm), halved once at the config boundary.
+"""
+
+import math
+
+import numpy as np
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.figure import Figure
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+    QLabel, QListWidget, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+)
+
+from rocket_sim import geometry
+from rocket_sim.grain_shapes import core_boundary_polylines
+from rocket_sim.gui.editor_dialogs import edit_grain
+from rocket_sim.gui.grain_forms import MM, grain_summary, spin
+from rocket_sim.motor import (
+    GrainSpec, MotorConfig, NozzleSpec, RsimExtras, SimSettings, default_motor)
+from rocket_sim.propellant import (
+    BUILTIN_PROPELLANTS, DEFAULT_PROPELLANT_NAME, get_propellant)
+
+ENGINE_CHOICES = (
+    ("3D level set", "3d"),
+    ("0D quasi-steady (openMotor)", "0d_qs"),
+    ("0D transient ODE", "0d_ode"),
+)
+
+
+class MotorPanel(QWidget):
+    start_clicked = Signal()
+    pause_clicked = Signal()
+    reset_clicked = Signal()
+    # Any edit to the motor: widget or grain-list mutation. Feeds the document
+    # controller's dirty flag and this panel's own must-reconfigure flag.
+    config_changed = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        outer_layout = QHBoxLayout(self)
+
+        # -- grain list --------------------------------------------------------
+        grain_group = QGroupBox("Grains (forward to aft)")
+        grain_layout = QVBoxLayout(grain_group)
+        self.grain_list = QListWidget()
+        self.grain_list.itemDoubleClicked.connect(lambda item: self._edit_grain())
+        grain_layout.addWidget(self.grain_list)
+
+        buttons = QHBoxLayout()
+        self.add_grain_button = QPushButton("Add...")
+        self.edit_grain_button = QPushButton("Edit...")
+        self.remove_grain_button = QPushButton("Remove")
+        self.up_button = QPushButton("Up")
+        self.down_button = QPushButton("Down")
+        self.add_grain_button.clicked.connect(self._add_grain)
+        self.edit_grain_button.clicked.connect(self._edit_grain)
+        self.remove_grain_button.clicked.connect(self._remove_grain)
+        self.up_button.clicked.connect(lambda: self._move_grain(-1))
+        self.down_button.clicked.connect(lambda: self._move_grain(+1))
+        for b in (self.add_grain_button, self.edit_grain_button,
+                  self.remove_grain_button, self.up_button, self.down_button):
+            buttons.addWidget(b)
+        grain_layout.addLayout(buttons)
+        self.export_core_button = QPushButton("Export core outline (CSV)...")
+        self.export_core_button.clicked.connect(self._export_core)
+        grain_layout.addWidget(self.export_core_button)
+
+        # -- ignition (3D flame spread) + igniter charge ------------------------
+        ignition_group = QGroupBox("Ignition")
+        ignition_form = QFormLayout(ignition_group)
+        self.ignition_mode_combo = QComboBox()
+        self.ignition_mode_combo.addItem("Partial Ignition", "partial")
+        self.ignition_mode_combo.addItem("All Surfaces (Full Core)", "full_core")
+        ignition_form.addRow("Ignition mode", self.ignition_mode_combo)
+        self.ignition_height_pct = spin(0.0, 100.0, 0.0, decimals=1)
+        ignition_form.addRow("Ignition start height (%)", self.ignition_height_pct)
+        self.igniter_mass = spin(0.0, 100.0, 3.0, decimals=1)
+        self.igniter_burn_time = spin(0.01, 5.0, 0.3)
+        ignition_form.addRow("Igniter mass (g)", self.igniter_mass)
+        ignition_form.addRow("Igniter burn time (s)", self.igniter_burn_time)
+
+        def _on_ignition_mode_changed(index):
+            # Height means anything only in 3D partial (flame-spread) mode;
+            # engine() is safe here because this fires on user edits, after
+            # __init__ has built the engine combo.
+            self.ignition_height_pct.setEnabled(
+                self.engine() == "3d"
+                and self.ignition_mode_combo.itemData(index) == "partial")
+        self.ignition_mode_combo.currentIndexChanged.connect(_on_ignition_mode_changed)
+
+        # -- propellant ---------------------------------------------------------
+        propellant_group = QGroupBox("Propellant")
+        propellant_form = QFormLayout(propellant_group)
+        self.propellant_combo = QComboBox()
+        self.propellant_combo.addItems(sorted(BUILTIN_PROPELLANTS))
+        self.propellant_combo.setCurrentText(DEFAULT_PROPELLANT_NAME)
+        self.propellant_summary = QLabel("-")
+        self.propellant_summary.setWordWrap(True)
+        propellant_form.addRow("Propellant", self.propellant_combo)
+        propellant_form.addRow(self.propellant_summary)
+        self.propellant_combo.currentTextChanged.connect(self._update_propellant_summary)
+        self._update_propellant_summary()
+
+        # -- chamber ------------------------------------------------------------
+        chamber_group = QGroupBox("Chamber")
+        chamber_form = QFormLayout(chamber_group)
+        self.chamber_inner_diameter = spin(2.0, 500.0, 60.0)
+        self.chamber_length = spin(1.0, 1000.0, 100.0)
+        chamber_form.addRow("Inner diameter (mm)", self.chamber_inner_diameter)
+        chamber_form.addRow("Length (mm)", self.chamber_length)
+
+        # -- nozzle -------------------------------------------------------------
+        nozzle_group = QGroupBox("Nozzle")
+        nozzle_form = QFormLayout(nozzle_group)
+        self.throat_diameter = spin(1.0, 100.0, 6.18)
+        self.exit_diameter = spin(1.0, 300.0, 15.14)
+        self.throat_length = spin(0.0, 100.0, 0.0)
+        self.conv_half_angle = spin(10.0, 80.0, 45.0, decimals=1)
+        self.div_half_angle = spin(1.0, 45.0, 12.0, decimals=1)
+        self.nozzle_efficiency = spin(0.50, 1.00, 1.00)
+        self.discharge_coeff = spin(0.50, 1.20, 1.00)
+        self.cstar_eff = spin(0.50, 1.00, 0.976, decimals=3)
+        nozzle_form.addRow("Throat diameter (mm)", self.throat_diameter)
+        nozzle_form.addRow("Exit diameter (mm)", self.exit_diameter)
+        nozzle_form.addRow("Throat length (mm)", self.throat_length)
+        nozzle_form.addRow("Convergence half angle (deg)", self.conv_half_angle)
+        nozzle_form.addRow("Divergence half angle (deg)", self.div_half_angle)
+        nozzle_form.addRow("Nozzle efficiency", self.nozzle_efficiency)
+        nozzle_form.addRow("Discharge coeff C_d", self.discharge_coeff)
+        nozzle_form.addRow("c* efficiency", self.cstar_eff)
+
+        self._nozzle_fig = Figure(figsize=(3.0, 1.6))
+        self.nozzle_canvas = FigureCanvasQTAgg(self._nozzle_fig)
+        self.nozzle_canvas.setFixedHeight(160)
+        self._nozzle_ax = self._nozzle_fig.add_subplot(111)
+        self._nozzle_ax.set_aspect("equal")
+        self._nozzle_ax.set_axis_off()
+        nozzle_form.addRow(self.nozzle_canvas)
+
+        # -- simulation ---------------------------------------------------------
+        sim_group = QGroupBox("Simulation")
+        sim_form = QFormLayout(sim_group)
+        self.engine_combo = QComboBox()
+        for label, key in ENGINE_CHOICES:
+            self.engine_combo.addItem(label, key)
+        self.engine_combo.setToolTip(
+            "3D level set: full burnback geometry, one grain.\n"
+            "0D quasi-steady: openMotor's closure, reproduced to round-off.\n"
+            "0D transient ODE: conserves chamber gas mass; sits 1.6-2.7% below "
+            "the quasi-steady plateau by design (docs/parity_report.md #5).")
+        sim_form.addRow("Engine", self.engine_combo)
+
+        self.voxel_size = spin(0.2, 10.0, 1.0, decimals=2)
+        self.voxel_size.setSuffix(" mm")
+        self.grid_dims_label = QLabel("-")
+        self.dt_macro = spin(0.001, 1.0, 0.05, decimals=3)
+        self.max_time = spin(0.1, 30.0, 5.0)
+        self.timestep_0d = spin(0.001, 1.0, 0.03, decimals=3)
+        self.erosive_check = QCheckBox("Erosive burning (uncalibrated)")
+        self.erosive_check.setChecked(False)
+        self.erosive_check.setToolTip(
+            "Adds the quasi-1D Lenoir-Robillard erosive term. Its coefficients "
+            "are placeholders, not a KNSB calibration; openMotor models no "
+            "erosive burning. Reference BATES: peak Pc +7.1%, burn time -13.4%.")
+        sim_form.addRow("Target voxel size", self.voxel_size)
+        sim_form.addRow("Resulting grid", self.grid_dims_label)
+        sim_form.addRow("dt macro (s)", self.dt_macro)
+        sim_form.addRow("Max time (s)", self.max_time)
+        sim_form.addRow("0D timestep (s)", self.timestep_0d)
+        sim_form.addRow(self.erosive_check)
+        self.engine_combo.currentIndexChanged.connect(self._on_engine_changed)
+
+        for widget in (self.voxel_size, self.dt_macro, self.max_time):
+            widget.valueChanged.connect(self._update_grid_readout)
+
+        for widget in (self.throat_diameter, self.exit_diameter, self.throat_length,
+                       self.conv_half_angle, self.div_half_angle,
+                       self.chamber_inner_diameter):
+            widget.valueChanged.connect(self._redraw_nozzle_profile)
+        self._redraw_nozzle_profile()
+
+        self.start_button = QPushButton("Start")
+        self.pause_button = QPushButton("Pause")
+        self.reset_button = QPushButton("Reset")
+        self.start_button.clicked.connect(self.start_clicked)
+        self.pause_button.clicked.connect(self.pause_clicked)
+        self.reset_button.clicked.connect(self.reset_clicked)
+
+        # -- column assembly ----------------------------------------------------
+        col_left = QVBoxLayout()
+        col_left.addWidget(grain_group)
+        col_left.addWidget(ignition_group)
+        col_left.addStretch(1)
+        col_mid = QVBoxLayout()
+        col_mid.addWidget(propellant_group)
+        col_mid.addWidget(chamber_group)
+        col_mid.addWidget(sim_group)
+        col_mid.addWidget(self.start_button)
+        col_mid.addWidget(self.pause_button)
+        col_mid.addWidget(self.reset_button)
+        col_mid.addStretch(1)
+        col_right = QVBoxLayout()
+        col_right.addWidget(nozzle_group)
+        col_right.addStretch(1)
+        outer_layout.addLayout(col_left)
+        outer_layout.addLayout(col_mid)
+        outer_layout.addLayout(col_right)
+
+        # -- state --------------------------------------------------------------
+        self._grains = [default_motor().grains[0]]
+        self._refresh_grain_list()
+
+        self._is_modified = False
+        self._watch(
+            self.ignition_mode_combo, self.ignition_height_pct,
+            self.igniter_mass, self.igniter_burn_time,
+            self.propellant_combo,
+            self.chamber_inner_diameter, self.chamber_length,
+            self.throat_diameter, self.exit_diameter, self.throat_length,
+            self.conv_half_angle, self.div_half_angle, self.nozzle_efficiency,
+            self.discharge_coeff, self.cstar_eff,
+            self.engine_combo, self.voxel_size, self.dt_macro, self.max_time,
+            self.timestep_0d, self.erosive_check,
+        )
+        self._update_grid_readout()
+        self._on_engine_changed()
+
+    # -- grain list operations --------------------------------------------------
+
+    def grains(self):
+        return list(self._grains)
+
+    def _refresh_grain_list(self):
+        selected = self.grain_list.currentRow()
+        self.grain_list.clear()
+        for i, grain in enumerate(self._grains):
+            self.grain_list.addItem(f"{i + 1}. {grain_summary(grain)}")
+        if self._grains:
+            self.grain_list.setCurrentRow(
+                min(selected if selected >= 0 else 0, len(self._grains) - 1))
+        has_selection = bool(self._grains)
+        for b in (self.edit_grain_button, self.remove_grain_button,
+                  self.up_button, self.down_button):
+            b.setEnabled(has_selection)
+
+    def _add_grain(self):
+        grain = edit_grain(self)
+        if grain is not None:
+            self._grains.append(grain)
+            self._refresh_grain_list()
+            self.grain_list.setCurrentRow(len(self._grains) - 1)
+            self._mark_modified()
+
+    def _edit_grain(self):
+        row = self.grain_list.currentRow()
+        if row < 0:
+            return
+        grain = edit_grain(self, self._grains[row])
+        if grain is not None:
+            self._grains[row] = grain
+            self._refresh_grain_list()
+            self._mark_modified()
+
+    def _remove_grain(self):
+        row = self.grain_list.currentRow()
+        if row < 0:
+            return
+        del self._grains[row]
+        self._refresh_grain_list()
+        self._mark_modified()
+
+    def _move_grain(self, delta):
+        row = self.grain_list.currentRow()
+        target = row + delta
+        if row < 0 or not 0 <= target < len(self._grains):
+            return
+        self._grains[row], self._grains[target] = (
+            self._grains[target], self._grains[row])
+        self._refresh_grain_list()
+        self.grain_list.setCurrentRow(target)
+        self._mark_modified()
+
+    def _export_core(self):
+        """Initial core outline of the SELECTED grain as CSV polylines
+        (loop_index, x_m, y_m) -- the manufacturing check the old panel had.
+        An end burner has no cross-section to export."""
+        row = self.grain_list.currentRow()
+        if row < 0:
+            return
+        grain = self._grains[row]
+        if grain.type == "endburner":
+            QMessageBox.information(
+                self, "No core outline",
+                "An end burner has no port cross-section to export.")
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export core outline", "core_outline.csv", "CSV files (*.csv)")
+        if not path:
+            return
+        try:
+            polylines = core_boundary_polylines(
+                grain.type, grain.to_params(), self.voxel_size.value() * MM)
+            rows = []
+            for i, polyline in enumerate(polylines):
+                for x, y in polyline:
+                    rows.append((i, x, y))
+            np.savetxt(path, np.array(rows), delimiter=",",
+                       header="loop_index,x_m,y_m", comments="",
+                       fmt=["%d", "%.9e", "%.9e"])
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Export failed", str(exc))
+            return
+        QMessageBox.information(
+            self, "Core exported",
+            f"Wrote {len(polylines)} boundary loop(s) to\n{path}")
+
+    # -- engine-dependent enabling ------------------------------------------------
+
+    def engine(self):
+        return self.engine_combo.currentData()
+
+    def _on_engine_changed(self, *args):
+        """Gray out what the selected engine does not read. The igniter charge
+        feeds the 3D chamber and the 0D transient ODE; the quasi-steady closure
+        has no chamber state for it to pressurize."""
+        engine = self.engine()
+        is_3d = engine == "3d"
+        for widget in (self.voxel_size, self.dt_macro, self.max_time,
+                       self.erosive_check, self.ignition_mode_combo):
+            widget.setEnabled(is_3d)
+        self.ignition_height_pct.setEnabled(
+            is_3d and self.ignition_mode_combo.currentData() == "partial")
+        self.timestep_0d.setEnabled(not is_3d)
+        uses_igniter = engine in ("3d", "0d_ode")
+        self.igniter_mass.setEnabled(uses_igniter)
+        self.igniter_burn_time.setEnabled(uses_igniter)
+
+    # -- shared plumbing (propellant summary, dirty flag, grid readout, sketch) --
+
+    def _update_propellant_summary(self):
+        prop = get_propellant(self.propellant_combo.currentText())
+        lo = min(t.min_pressure for t in prop.tabs) / 1e6
+        hi = max(t.max_pressure for t in prop.tabs) / 1e6
+        tabs = "1 tab" if len(prop.tabs) == 1 else f"{len(prop.tabs)} tabs"
+        self.propellant_summary.setText(
+            f"ρ = {prop.density:.0f} kg/m³ · {tabs} · valid {lo:.2f}–{hi:.2f} MPa\n"
+            f"c*_ideal = {prop.tabs[0].c_star_ideal:.1f} m/s "
+            f"(γ = {prop.tabs[0].k}, T₀ = {prop.tabs[0].t:.0f} K)")
+
+    def _watch(self, *widgets):
+        for w in widgets:
+            if isinstance(w, QComboBox):
+                w.currentIndexChanged.connect(self._mark_modified)
+            elif isinstance(w, QCheckBox):
+                w.toggled.connect(self._mark_modified)
+            else:
+                w.valueChanged.connect(self._mark_modified)
+
+    def _mark_modified(self, *args):
+        self._is_modified = True
+        self.config_changed.emit()
+
+    def is_modified(self):
+        return self._is_modified
+
+    def clear_modified(self):
+        self._is_modified = False
+
+    def grid_cost(self):
+        """3D-engine cost estimate for the FIRST grain (the 3D engine takes
+        one), including the playback frame cache."""
+        if not self._grains:
+            return geometry.estimate_grid_cost(0.03, 0.1, self.voxel_size.value() * MM)
+        params = self._grains[0].to_params()
+        return geometry.estimate_grid_cost(
+            params.outer_radius, params.length, self.voxel_size.value() * MM,
+            frame_count=int(self.max_time.value() / self.dt_macro.value()) + 1,
+        )
+
+    def _update_grid_readout(self):
+        cost = self.grid_cost()
+        nx, ny, nz = cost.dims
+        text = f"{nx} x {ny} x {nz}  ({cost.cells:,} cells)"
+        if cost.over_soft_limit:
+            text += f"  -- large, up to ~{cost.total_gb:.1f} GB"
+        self.grid_dims_label.setText(text)
+
+    def _redraw_nozzle_profile(self):
+        """SCHEMATIC meridional nozzle sketch -- deliberately not to scale
+        (see the layout notes in gui/CLAUDE.md; unchanged from the old panel)."""
+        r_t = self.throat_diameter.value() / 2.0
+        r_e = self.exit_diameter.value() / 2.0
+        r_ch = self.chamber_inner_diameter.value() / 2.0
+        ax = self._nozzle_ax
+        ax.clear()
+        ax.set_axis_off()
+        if r_t < r_ch and r_t < r_e:
+            rd_ch = min(max(r_ch / r_t, 1.3), 2.8)
+            rd_e = min(max(r_e / r_t, 1.2), 2.8)
+            ld_t = min(self.throat_length.value() / r_t, 2.0)
+            l_conv = (rd_ch - 1.0) / math.tan(math.radians(self.conv_half_angle.value()))
+            l_div = (rd_e - 1.0) / math.tan(math.radians(self.div_half_angle.value()))
+            x = [-ld_t / 2.0 - l_conv, -ld_t / 2.0, ld_t / 2.0, ld_t / 2.0 + l_div]
+            r = [rd_ch, 1.0, 1.0, rd_e]
+            ax.plot(x, r, color="tab:blue")
+            ax.plot(x, [-v for v in r], color="tab:blue")
+            ax.axhline(0.0, color="gray", linewidth=0.6, linestyle="--")
+            half = max(l_conv, l_div) + ld_t / 2.0
+            ax.set_xlim(-1.05 * half, 1.05 * half)
+            ax.set_ylim(-3.0, 3.0)
+            ax.set_aspect("equal")
+        else:
+            ax.text(0.5, 0.5, "invalid nozzle", ha="center", va="center",
+                    transform=ax.transAxes)
+        self.nozzle_canvas.draw_idle()
+
+    # -- motor document adapters --------------------------------------------------
+
+    def to_motor_config(self):
+        """The panel as a MotorConfig, or None after a warning dialog. The
+        chamber and nozzle sanity checks that used to live in get_config run
+        here, so a save validates exactly what a run does."""
+        if not self._grains:
+            QMessageBox.warning(self, "No grains", "Add at least one grain.")
+            return None
+        chamber_d = self.chamber_inner_diameter.value() * MM
+        chamber_l = self.chamber_length.value() * MM
+        max_od = max(g.to_params().outer_radius * 2.0 for g in self._grains)
+        total_length = sum(g.to_params().length for g in self._grains)
+        if chamber_d < max_od or chamber_l < total_length:
+            QMessageBox.warning(
+                self, "Invalid chamber",
+                "Chamber must enclose the grain stack:\n"
+                "inner diameter >= widest grain, length >= total grain length.")
+            return None
+        d_throat = self.throat_diameter.value()
+        d_exit = self.exit_diameter.value()
+        if d_exit <= d_throat:
+            QMessageBox.warning(
+                self, "Invalid nozzle",
+                "Exit diameter must be larger than throat diameter.")
+            return None
+        if self.igniter_mass.value() == 0.0 and self.engine() == "3d":
+            QMessageBox.warning(
+                self, "No igniter charge",
+                "Igniter mass is 0: the run starts from an idealized seed-"
+                "pressure impulse with no sustained igniter flow.\n"
+                "Expect a deep startup pressure dip while the flame spreads.\n"
+                "(This setting is kept for regression comparisons.)")
+
+        envelope = sum(math.pi * g.to_params().outer_radius**2 * g.to_params().length
+                       for g in self._grains)
+        vc_extra = math.pi / 4.0 * chamber_d**2 * chamber_l - envelope
+
+        nozzle = NozzleSpec(
+            throat_diameter=d_throat * MM,
+            exit_diameter=d_exit * MM,
+            throat_length=self.throat_length.value() * MM,
+            div_angle_deg=self.div_half_angle.value(),
+            conv_angle_deg=self.conv_half_angle.value(),
+            efficiency=self.nozzle_efficiency.value(),
+        )
+        settings = SimSettings(timestep=self.timestep_0d.value())
+        rsim = RsimExtras(
+            engine=self.engine(),
+            cd=self.discharge_coeff.value(),
+            cstar_eff=self.cstar_eff.value(),
+            igniter_mass=self.igniter_mass.value() * 1e-3,     # g -> kg
+            igniter_burn_time=self.igniter_burn_time.value(),
+            erosive_enabled=self.erosive_check.isChecked(),
+            vc_extra=vc_extra,
+            voxel_size=self.voxel_size.value() * MM,
+            dt_macro=self.dt_macro.value(),
+            max_time=self.max_time.value(),
+            ignition_mode=self.ignition_mode_combo.currentData(),
+            ignition_height_pct=self.ignition_height_pct.value(),
+            chamber_diameter=chamber_d,
+            chamber_length=chamber_l,
+        )
+        return MotorConfig(
+            grains=[GrainSpec(g.type, dict(g.properties), g.inhibited_ends)
+                    for g in self._grains],
+            nozzle=nozzle, settings=settings, rsim=rsim,
+            propellant=get_propellant(self.propellant_combo.currentText()))
+
+    def apply_motor_config(self, config):
+        """Set every widget and the grain list from `config`. Returns warnings
+        for what could not be shown exactly. Raises ValueError only for a grain
+        type no form can edit (there is none today; the guard survives for a
+        future document)."""
+        warnings = []
+        if not config.grains:
+            raise ValueError("the document has no grains")
+        self._grains = [GrainSpec(g.type, dict(g.properties), g.inhibited_ends)
+                        for g in config.grains]
+        self._refresh_grain_list()
+
+        nozzle = config.nozzle
+        self.throat_diameter.setValue(nozzle.throat_diameter / MM)
+        self.exit_diameter.setValue(nozzle.exit_diameter / MM)
+        self.throat_length.setValue(nozzle.throat_length / MM)
+        self.div_half_angle.setValue(nozzle.div_angle_deg)
+        self.conv_half_angle.setValue(nozzle.conv_angle_deg)
+        self.nozzle_efficiency.setValue(nozzle.efficiency)
+
+        self.timestep_0d.setValue(config.settings.timestep)
+
+        rsim = config.rsim
+        index = self.engine_combo.findData(rsim.engine)
+        if index >= 0:
+            self.engine_combo.setCurrentIndex(index)
+        self.discharge_coeff.setValue(rsim.cd)
+        self.cstar_eff.setValue(rsim.cstar_eff)
+        self.igniter_mass.setValue(rsim.igniter_mass / 1.0e-3)   # kg -> g
+        self.igniter_burn_time.setValue(rsim.igniter_burn_time)
+        self.erosive_check.setChecked(rsim.erosive_enabled)
+        self.voxel_size.setValue(rsim.voxel_size / MM)
+        self.dt_macro.setValue(rsim.dt_macro)
+        self.max_time.setValue(rsim.max_time)
+        mode_index = self.ignition_mode_combo.findData(rsim.ignition_mode)
+        if mode_index >= 0:
+            self.ignition_mode_combo.setCurrentIndex(mode_index)
+        self.ignition_height_pct.setValue(rsim.ignition_height_pct)
+
+        if config.propellant.name in BUILTIN_PROPELLANTS:
+            self.propellant_combo.setCurrentText(config.propellant.name)
+        else:
+            warnings.append(
+                f"propellant {config.propellant.name!r} is not built in; the "
+                f"combo still shows {self.propellant_combo.currentText()!r} "
+                "(user propellants arrive in Phase 5.4)")
+
+        self._apply_chamber(config)
+        # Loading a document counts as an edit for the run (Start must
+        # reconfigure) but the DOCUMENT dirty flag is the controller's business
+        # -- it clears its own flag after calling this.
+        return warnings
+
+    def _apply_chamber(self, config):
+        """Restore the chamber bore. A GUI-written document carries it; a
+        foreign .ric hugs the grain stack, absorbing any vc_extra as added
+        length at the stack's widest OD so vc_extra survives the round trip."""
+        rsim = config.rsim
+        if rsim.chamber_diameter > 0.0 and rsim.chamber_length > 0.0:
+            self.chamber_inner_diameter.setValue(rsim.chamber_diameter / MM)
+            self.chamber_length.setValue(rsim.chamber_length / MM)
+            return
+        max_od = max(g.to_params().outer_radius * 2.0 for g in config.grains)
+        total_length = sum(g.to_params().length for g in config.grains)
+        envelope = sum(math.pi * g.to_params().outer_radius**2 * g.to_params().length
+                       for g in config.grains)
+        bore_area = math.pi / 4.0 * max_od**2
+        # Hugging chamber: volume = envelope + vc_extra, at the widest OD.
+        # With mixed grain diameters the bore volume exceeds the envelope, so
+        # the extra length only covers what vc_extra adds beyond that gap.
+        gap = bore_area * total_length - envelope
+        extra_length = max(rsim.vc_extra - gap, 0.0) / bore_area
+        self.chamber_inner_diameter.setValue(max_od / MM)
+        self.chamber_length.setValue((total_length + extra_length) / MM)

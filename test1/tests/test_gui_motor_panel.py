@@ -1,0 +1,242 @@
+"""The motor panel and grain form (Step 5.2), offscreen.
+
+grain_forms/motor_panel pull in Qt and matplotlib but not VTK, so they are safe
+under QT_QPA_PLATFORM=offscreen (importing viz_panel is not -- and since 5.2
+main_window defers that import behind the 3D checkbox, see
+test_gui_main_window.py).
+
+Two contracts pinned here survived from the old single-grain panel because
+violating either was a real bug once:
+
+  * every shape the document knows must be offered AND validated -- a shape in
+    the combo without a validator accepted impossible geometry silently;
+  * every config widget must feed the dirty flag, or Start silently reuses the
+    old configuration (and the QCheckBox has no valueChanged signal).
+"""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np
+import pytest
+from PySide6.QtWidgets import QApplication
+
+from rocket_sim import grain_shapes
+from rocket_sim.gui.grain_forms import SHAPE_ORDER, GrainForm, grain_summary
+from rocket_sim.gui.motor_panel import MotorPanel
+from rocket_sim.motor import GRAIN_TYPES, GrainSpec, default_motor
+from rocket_sim.propellant import BUILTIN_PROPELLANTS, DEFAULT_PROPELLANT_NAME
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def form(app):
+    return GrainForm()
+
+
+@pytest.fixture
+def panel(app):
+    return MotorPanel()
+
+
+# -- grain form ---------------------------------------------------------------
+
+def test_every_document_shape_is_offered(form):
+    """Since 5.2 that includes the end burner: the 0D engines simulate it, and
+    whether the MOTOR can run is motor.validate()'s call, not the form's."""
+    offered = {form.shape_combo.itemText(i)
+               for i in range(form.shape_combo.count())}
+    assert offered == set(GRAIN_TYPES)
+    assert set(SHAPE_ORDER) == set(GRAIN_TYPES)
+
+
+_SPECS = [
+    GrainSpec.from_params("bates", grain_shapes.BatesGrainParams(
+        0.036, 0.011, 0.120), "Top"),
+    GrainSpec.from_params("star", grain_shapes.StarGrainParams(
+        outer_radius=0.030, core_radius=0.008, point_radius=0.018,
+        star_points=7, fillet_radius=0.001, length=0.100)),
+    GrainSpec.from_params("finocyl", grain_shapes.FinocylGrainParams(
+        outer_radius=0.030, core_radius=0.010, fin_count=5, fin_width=0.004,
+        fin_length=0.009, length=0.100), "Both"),
+    GrainSpec.from_params("moon", grain_shapes.MoonGrainParams(
+        0.030, 0.010, 0.004, 0.100)),
+    GrainSpec.from_params("xcore", grain_shapes.XCoreGrainParams(
+        outer_radius=0.030, slot_width=0.008, slot_length=0.040, length=0.100)),
+    GrainSpec.from_params("cgrain", grain_shapes.CGrainParams(
+        outer_radius=0.030, slot_width=0.008, slot_offset=0.002, length=0.100)),
+    GrainSpec.from_params("dgrain", grain_shapes.DGrainParams(
+        outer_radius=0.030, slot_offset=0.015, length=0.100)),
+    GrainSpec.from_params("rodtube", grain_shapes.RodTubeGrainParams(
+        outer_radius=0.030, rod_radius=0.008, core_radius=0.016, length=0.100),
+        "Bottom"),
+    GrainSpec.from_params("conical", grain_shapes.ConicalGrainParams(
+        outer_radius=0.030, forward_core_radius=0.008, aft_core_radius=0.014,
+        length=0.100)),
+    GrainSpec.from_params("endburner", grain_shapes.EndBurnerGrainParams(
+        0.030, 0.100)),
+]
+
+
+@pytest.mark.parametrize("spec", _SPECS, ids=lambda s: s.type)
+def test_set_grain_then_grain_round_trips(form, spec):
+    """The form's two adapters are hand-written inverses; a factor-of-two slip
+    on any diameter field shows up here as a changed GrainSpec. Values are
+    compared to 1e-9 relative, not bitwise: the m <-> mm widget conversion
+    costs an ulp (0.009 -> 9.0 -> 9.000000000000001e-3), which no motor cares
+    about and which a halving error still exceeds by six orders."""
+    form.set_grain(spec)
+    back = form.grain()
+    assert back.type == spec.type
+    assert back.inhibited_ends == spec.inhibited_ends
+    assert set(back.properties) == set(spec.properties)
+    for key, value in spec.properties.items():
+        assert back.properties[key] == pytest.approx(value, rel=1e-9), key
+
+
+def test_the_dxf_polygon_round_trips(form):
+    polygon = [[-0.01, -0.01], [0.01, -0.01], [0.01, 0.01], [-0.01, 0.01]]
+    spec = GrainSpec.from_params("dxf", grain_shapes.DxfGrainParams(
+        outer_radius=0.030, length=0.100, polygon=np.array(polygon)))
+    form.set_grain(spec)
+    back = form.grain()
+    assert back.type == "dxf"
+    assert np.allclose(np.asarray(back.properties["polygon"]), polygon)
+
+
+def test_invalid_geometry_raises_with_a_message(form):
+    form.set_grain(_SPECS[0])
+    form.core_diameter.setValue(80.0)          # core wider than the 72 mm OD
+    with pytest.raises(ValueError):
+        form.grain()
+
+
+def test_a_dxf_grain_without_a_polygon_refuses(form):
+    form.shape_combo.setCurrentText("dxf")
+    with pytest.raises(ValueError, match="DXF"):
+        form.grain()
+
+
+def test_an_endburner_never_carries_inhibited_ends(form):
+    """openMotor's EndBurningGrain has no inhibitedEnds property; ric.py
+    neither writes nor reads one. The combo is disabled and the spec pinned."""
+    form.set_grain(_SPECS[0])                   # bates, inhibited "Top"
+    form.shape_combo.setCurrentText("endburner")
+    assert not form.inhibited_combo.isEnabled()
+    assert form.grain().inhibited_ends == "Neither"
+
+
+# -- motor panel: grain list ----------------------------------------------------
+
+def test_the_panel_starts_with_the_default_motor(panel):
+    grains = panel.grains()
+    assert len(grains) == 1
+    assert grains[0].type == "bates"
+    assert panel.grain_list.count() == 1
+    assert "bates" in panel.grain_list.item(0).text()
+
+
+def test_list_mutations_mark_the_panel_dirty_and_reorder(panel):
+    second = GrainSpec.from_params("moon", grain_shapes.MoonGrainParams(
+        0.030, 0.010, 0.004, 0.080))
+    panel._grains.append(second)
+    panel._refresh_grain_list()
+    panel.clear_modified()
+
+    panel.grain_list.setCurrentRow(1)
+    panel._move_grain(-1)
+    assert panel.is_modified()
+    assert [g.type for g in panel.grains()] == ["moon", "bates"]
+    assert panel.grain_list.currentRow() == 0
+
+    panel._remove_grain()
+    assert [g.type for g in panel.grains()] == ["bates"]
+
+
+def test_grain_summary_reads_like_a_drawing_callout():
+    grain = default_motor().grains[0]
+    assert grain_summary(grain) == "bates  Ø60×100 mm"
+
+
+# -- motor panel: engine handling ------------------------------------------------
+
+def test_the_default_engine_is_the_three_d_solver(panel):
+    assert panel.engine() == "3d"
+    assert panel.voxel_size.isEnabled()
+    assert not panel.timestep_0d.isEnabled()
+
+
+def test_engine_choice_gates_the_widgets(panel):
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_qs"))
+    assert not panel.voxel_size.isEnabled()
+    assert not panel.erosive_check.isEnabled()
+    assert panel.timestep_0d.isEnabled()
+    # the quasi-steady closure has no chamber state for an igniter to pressurize
+    assert not panel.igniter_mass.isEnabled()
+
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_ode"))
+    assert panel.igniter_mass.isEnabled()
+
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("3d"))
+    assert panel.voxel_size.isEnabled()
+
+
+def test_engine_choice_survives_the_config_round_trip(panel):
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_ode"))
+    config = panel.to_motor_config()
+    assert config.rsim.engine == "0d_ode"
+
+    other = MotorPanel()
+    other.apply_motor_config(config)
+    assert other.engine() == "0d_ode"
+
+
+# -- motor panel: config assembly -------------------------------------------------
+
+def test_every_builtin_propellant_is_offered(panel):
+    offered = {panel.propellant_combo.itemText(i)
+               for i in range(panel.propellant_combo.count())}
+    assert offered == set(BUILTIN_PROPELLANTS)
+    assert panel.propellant_combo.currentText() == DEFAULT_PROPELLANT_NAME
+
+
+def test_a_multi_grain_stack_reaches_the_config(panel):
+    panel._grains.append(GrainSpec.from_params(
+        "bates", grain_shapes.BatesGrainParams(0.030, 0.010, 0.100)))
+    panel._refresh_grain_list()
+    panel.chamber_length.setValue(200.0)        # must enclose both grains
+    config = panel.to_motor_config()
+    assert len(config.grains) == 2
+    # vc_extra: the chamber bore minus BOTH grain envelopes.
+    assert config.rsim.vc_extra == pytest.approx(0.0, abs=1e-12)
+
+
+def test_a_chamber_shorter_than_the_stack_is_refused(panel, monkeypatch):
+    shown = []
+    from rocket_sim.gui import motor_panel as module
+    monkeypatch.setattr(module.QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: shown.append(a)))
+    panel._grains.append(GrainSpec.from_params(
+        "bates", grain_shapes.BatesGrainParams(0.030, 0.010, 0.100)))
+    panel._refresh_grain_list()                 # chamber still 100 mm long
+    assert panel.to_motor_config() is None
+    assert shown
+
+
+def test_widgets_mark_the_panel_dirty(panel):
+    """QCheckBox has no valueChanged and QComboBox needs currentIndexChanged --
+    the _watch branches, pinned since a missed branch shipped once."""
+    panel.clear_modified()
+    panel.erosive_check.setChecked(True)
+    assert panel.is_modified()
+    panel.clear_modified()
+    panel.propellant_combo.setCurrentText("Nakka - KNDX")
+    assert panel.is_modified()
+    panel.clear_modified()
+    panel.timestep_0d.setValue(0.02)
+    assert panel.is_modified()
