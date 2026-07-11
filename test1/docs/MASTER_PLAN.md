@@ -13,7 +13,11 @@ File 메뉴 결과 export 2종(런 완주 시 활성화, reset 시 비활성): `
 채널/그레인 셀렉터 — openMotor와 달리 **의도적으로 SI 고정**, "SI는 유리까지만") +
 `fileio/eng.py`(RASP — openMotor engExporter 관례 그대로: 헤더 필드 순서/말미 0추력점/t=0 +0.01N/
 ';' 2줄/등급 경계는 상위 클래스로. 의도적 이탈 1건: **≤32점 실샘플 데시메이션**(first/peak/last 보존),
-openMotor는 전샘플 기록). `.bsx`는 D6대로 드롭 가능 후속. 테스트 423개.
+openMotor는 전샘플 기록). `.bsx`는 D6대로 드롭 가능 후속.
+**1차 게이트**: 재시작·export·Theory 이동(승인·유지)은 통과. Undo는 "방금 친 수치만 되돌아감" →
+**97a458b**: 스택은 정상, 원인은 모달 ComponentDialog 안에서 QLineEdit이 Ctrl+Z를 가로채는 것.
+애플리케이션 eventFilter로 라우팅(범위: 메인창+ComponentDialog; GrainDialog/추진제 편집기/export
+다이얼로그는 의도적 제외), Edit 메뉴 aboutToShow가 디바운스 flush. 테스트 427개. **undo 재확인 대기.**
 
 **5.4 게이트 통과** (단위 전환·왕복·추진제 CRUD 사용자 확인).
 **Start 재시작 회귀 수정됨**: 원인은 완주한 3D 런이 `_configured=True`를 남겨 Start가
