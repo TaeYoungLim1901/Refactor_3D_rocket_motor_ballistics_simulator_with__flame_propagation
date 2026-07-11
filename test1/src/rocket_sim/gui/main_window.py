@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from rocket_sim import geometry
 from rocket_sim.alerts import AlertLevel
+from rocket_sim.ext import hardware
 from rocket_sim.ext.twophase import effective_propellant
 from rocket_sim.fileio import csv_export, eng
 from rocket_sim.gui import units
@@ -542,6 +543,44 @@ class MainWindow(QMainWindow):
             return None
         return config
 
+    def _hardware_meta(self, config):
+        """Hardware-sizing inputs for the statistics tab; None when the wall
+        is unset (0), which hides the rows. Bore/length fall back to the
+        grain stack for documents that predate the chamber fields."""
+        rsim = config.rsim
+        if rsim.case_wall <= 0.0:
+            return None
+        bore = rsim.chamber_diameter or max(
+            g.to_params().outer_radius * 2.0 for g in config.grains)
+        length = rsim.chamber_length or sum(
+            g.to_params().length for g in config.grains)
+        return {"material": rsim.case_material, "wall": rsim.case_wall,
+                "margin": rsim.meop_margin,
+                "safety_factor": rsim.safety_factor,
+                "bore": bore, "length": length}
+
+    def _warn_hardware_if_undersized(self):
+        """Post-run alert (MASTER_PLAN 6.3): same size_case as the stats
+        rows. Only an UNDERSIZED wall interrupts; the t/D validity flag
+        stays a statistics annotation."""
+        hw = (self._stats_meta or {}).get("hardware")
+        if not hw or not self._history["pc"]:
+            return
+        report = hardware.size_case(
+            max(self._history["pc"]), hardware.MATERIALS[hw["material"]],
+            hw["wall"], hw["margin"], hw["safety_factor"],
+            hw["bore"], hw["length"])
+        if not report.ok:
+            prefs = units.preferences
+            QMessageBox.warning(
+                self, "Case undersized",
+                f"The chosen case wall ({report.wall * 1e3:.2f} mm) is below "
+                f"the thin-wall minimum {report.t_min * 1e3:.2f} mm for "
+                f"{hw['material']} at MEOP "
+                f"{prefs.from_si('pressure', report.meop):.2f} "
+                f"{prefs.label('pressure')} "
+                f"(SF {hw['safety_factor']:.2f}). See Statistics.")
+
     def start(self):
         if self.motor_panel.engine() == "3d":
             self._start_3d()
@@ -566,6 +605,7 @@ class MainWindow(QMainWindow):
             "grain_length": sum(g.to_params().length for g in config.grains),
             "chamber_volume": envelope + config.rsim.vc_extra,
             "propellant": config.propellant,
+            "hardware": self._hardware_meta(config),
         }
         self.run_0d_requested.emit(config)
 
@@ -603,6 +643,7 @@ class MainWindow(QMainWindow):
         self._last_prop_mass = payload.get("propellant_mass")
         self.export_csv_action.setEnabled(True)
         self.export_eng_action.setEnabled(True)
+        self._warn_hardware_if_undersized()
         if payload["alerts"]:
             QMessageBox.information(
                 self, "Simulation notes", "\n".join(payload["alerts"]))
@@ -664,6 +705,7 @@ class MainWindow(QMainWindow):
             "grain_length": params.length,
             "chamber_volume": cfg["vc_extra"] + math.pi * params.outer_radius**2 * params.length,
             "propellant": cfg["propellant"],
+            "hardware": self._hardware_meta(config),
         }
 
         worker_cfg = dict(cfg)
@@ -755,6 +797,7 @@ class MainWindow(QMainWindow):
             self._last_prop_mass = result.get("m_prop")
             self.export_csv_action.setEnabled(True)
             self.export_eng_action.setEnabled(True)
+            self._warn_hardware_if_undersized()
             return
         if self._running:
             QTimer.singleShot(STEP_RE_ARM_DELAY_MS, self._request_step)

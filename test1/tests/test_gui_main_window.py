@@ -346,6 +346,38 @@ def test_characterize_opens_from_a_valid_motor(app, window):
     dialog.close()
 
 
+def test_stats_hardware_rows_and_the_undersized_warning(app, window, monkeypatch):
+    """Step 6.3 end to end: a set case wall produces MEOP/wall/mass rows in
+    the statistics, and an undersized wall raises the post-run warning
+    (default motor peaks ~7.03 MPa; 6061-T6, 60 mm bore, margin 10%, SF 1.5
+    -> t_min ~= 1.26 mm)."""
+    titles = []
+    monkeypatch.setattr(window_module.QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: titles.append(a[1])))
+    panel = window.motor_panel
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_qs"))
+
+    panel.case_wall.setValue(1.0)                  # below the minimum
+    window.start()
+    assert _pump_until(app, lambda: panel.start_button.isEnabled())
+    assert "Case undersized" in titles
+    assert "UNDERSIZED" in window.stats_panel._labels["case_wall"].text()
+    assert window.stats_panel._labels["meop"].text() != "--"
+
+    titles.clear()
+    panel.case_wall.setValue(2.0)                  # comfortably above
+    window.start()
+    assert _pump_until(app, lambda: panel.start_button.isEnabled())
+    assert "Case undersized" not in titles
+    assert "OK" in window.stats_panel._labels["case_wall"].text()
+    assert window.stats_panel._labels["mass_fraction"].text().endswith("%")
+
+    panel.case_wall.setValue(0.0)                  # unset hides the rows
+    window.start()
+    assert _pump_until(app, lambda: panel.start_button.isEnabled())
+    assert window.stats_panel._labels["meop"].text() == "--"
+
+
 def test_live_axes_only_ever_expand():
     """The wobble fix: during a stepped run the axes must never shrink, and
     must grow in headroom jumps rather than refitting on every sample."""

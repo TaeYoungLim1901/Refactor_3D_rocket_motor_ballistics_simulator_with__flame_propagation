@@ -152,6 +152,19 @@ never touches numpy/VTK state directly.
   equilibrium mixture properties (that is what openMotor simulates) -- psi on
   top of them double-counts the condensed phase. The editor tooltip says so.
 
+## Hardware sizing (Step 6.3)
+- A sixth component row, "Hardware", holds the INPUTS (material, chosen
+  wall, MEOP margin, SF, liner/casting tube) in RsimExtras -- watched,
+  undo-able, document round-tripped. case_wall = 0 means "not sized" and
+  hides the statistics rows. The VERDICT lives in the Statistics tab and the
+  post-run warning, both through the one `ext/hardware.size_case` call so
+  they cannot disagree. Thin-wall hoop stress only; t/D > 0.1 is flagged,
+  not silently extrapolated. Case mass is the TUBE only (the label says so).
+- "Apply liner/tube to grain OD" is the ONE thing that mutates the motor,
+  and it is an explicit button (MASTER_PLAN 6.3: no silent geometry
+  changes), atomic: if bore - 2(liner+tube) would invalidate any grain,
+  nothing changes.
+
 ## Test-data overlay & characterization (Step 6.1)
 - `ext/characterize.py` + `fileio/testdata.py` are Qt-free; NO engine imports
   them (adding/removing an extension can never move a golden — pinned by the

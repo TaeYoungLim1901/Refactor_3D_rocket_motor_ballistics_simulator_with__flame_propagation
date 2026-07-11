@@ -30,6 +30,8 @@ from PySide6.QtWidgets import (
 )
 
 from rocket_sim import geometry
+from rocket_sim.alerts import AlertLevel
+from rocket_sim.ext.hardware import MATERIALS, max_grain_od
 from rocket_sim.grain_shapes import core_boundary_polylines
 from rocket_sim.fileio.propellants import load_user_propellants
 from rocket_sim.gui import units
@@ -48,7 +50,8 @@ ENGINE_CHOICES = (
     ("0D transient ODE", "0d_ode"),
 )
 
-_COMPONENTS = ("Nozzle", "Propellant", "Chamber", "Ignition", "Simulation")
+_COMPONENTS = ("Nozzle", "Propellant", "Chamber", "Ignition", "Simulation",
+               "Hardware")
 
 
 class MotorPanel(QWidget):
@@ -168,6 +171,9 @@ class MotorPanel(QWidget):
             self.discharge_coeff, self.cstar_eff,
             self.engine_combo, self.voxel_size, self.dt_macro, self.max_time,
             self.timestep_0d, self.erosive_check,
+            self.case_material_combo, self.case_wall, self.meop_margin_pct,
+            self.safety_factor, self.liner_thickness,
+            self.casting_tube_thickness,
         )
         self._update_grid_readout()
         self._on_engine_changed()
@@ -296,12 +302,52 @@ class MotorPanel(QWidget):
         for widget in (self.voxel_size, self.dt_macro, self.max_time):
             widget.valueChanged.connect(self._update_grid_readout)
 
+        # Hardware sizing (Step 6.3): inputs for ext/hardware. The case wall
+        # is the USER'S choice -- the statistics report the thin-wall minimum
+        # against it after a run; nothing here resizes anything by itself.
+        hardware_widget = QWidget()
+        hardware_form = QFormLayout(hardware_widget)
+        self.case_material_combo = QComboBox()
+        self.case_material_combo.addItems(list(MATERIALS))
+        hardware_form.addRow("Case material", self.case_material_combo)
+        self.case_wall = LengthSpin(0.0, 50.0, 0.0)
+        self.case_wall.setToolTip(
+            "Chosen case wall thickness. 0 = not sized: the Statistics tab "
+            "then skips the hardware rows.")
+        hardware_form.addRow("Case wall", self.case_wall)
+        self.meop_margin_pct = spin(0.0, 100.0, 10.0, decimals=1)
+        self.meop_margin_pct.setSuffix(" %")
+        self.meop_margin_pct.setToolTip(
+            "MEOP = simulated peak Pc × (1 + margin): batch, temperature "
+            "and modeling scatter.")
+        hardware_form.addRow("MEOP margin", self.meop_margin_pct)
+        self.safety_factor = spin(1.0, 10.0, 1.5, decimals=2)
+        hardware_form.addRow("Safety factor", self.safety_factor)
+        self.liner_thickness = LengthSpin(0.0, 20.0, 0.0)
+        self.casting_tube_thickness = LengthSpin(0.0, 20.0, 0.0)
+        hardware_form.addRow("Liner thickness", self.liner_thickness)
+        hardware_form.addRow("Casting tube", self.casting_tube_thickness)
+        self.hardware_bore_label = QLabel("-")
+        self.hardware_bore_label.setWordWrap(True)
+        hardware_form.addRow(self.hardware_bore_label)
+        self.apply_bore_button = QPushButton("Apply liner/tube to grain OD")
+        self.apply_bore_button.setToolTip(
+            "Sets every grain's outer diameter to bore − 2·(liner + casting "
+            "tube). Explicit action: nothing resizes grains automatically.")
+        self.apply_bore_button.clicked.connect(self._apply_hardware_bore)
+        hardware_form.addRow(self.apply_bore_button)
+        for widget in (self.liner_thickness, self.casting_tube_thickness,
+                       self.chamber_inner_diameter):
+            widget.valueChanged.connect(self._update_hardware_bore_label)
+        self._update_hardware_bore_label()
+
         self._component_dialogs = {
             "Nozzle": ComponentDialog("Nozzle", nozzle_widget, self),
             "Propellant": ComponentDialog("Propellant", propellant_widget, self),
             "Chamber": ComponentDialog("Chamber", chamber_widget, self),
             "Ignition": ComponentDialog("Ignition", ignition_widget, self),
             "Simulation": ComponentDialog("Simulation", sim_widget, self),
+            "Hardware": ComponentDialog("Hardware", hardware_widget, self),
         }
 
     # -- component list -----------------------------------------------------------
@@ -333,6 +379,10 @@ class MotorPanel(QWidget):
             "Ignition": (f"Ignition — {self.ignition_mode_combo.currentData()}, "
                          f"{igniter}"),
             "Simulation": sim,
+            "Hardware": (
+                f"Hardware — {self.case_material_combo.currentText()}, wall "
+                f"{units.fmt_length_m(self.case_wall.value() * MM)}"
+                if self.case_wall.value() > 0.0 else "Hardware — not sized"),
         }
         for i, name in enumerate(_COMPONENTS):
             self.component_list.item(i).setText(summaries[name])
@@ -443,6 +493,56 @@ class MotorPanel(QWidget):
         QMessageBox.information(
             self, "Core exported",
             f"Wrote {len(polylines)} boundary loop(s) to\n{path}")
+
+    # -- hardware (Step 6.3) --------------------------------------------------------
+
+    def _hardware_grain_od(self):
+        """Grain OD the bore supports after liner + casting tube, m."""
+        return max_grain_od(
+            self.chamber_inner_diameter.value() * MM,
+            self.liner_thickness.value() * MM,
+            self.casting_tube_thickness.value() * MM)
+
+    def _update_hardware_bore_label(self, *args):
+        od = self._hardware_grain_od()
+        self.hardware_bore_label.setText(
+            f"Bore − liner/tube → max grain OD "
+            f"{units.fmt_length_m(od) if od > 0 else 'none (annulus eats the bore)'}")
+
+    def _apply_hardware_bore(self):
+        """EXPLICIT action (MASTER_PLAN 6.3: no silent geometry changes):
+        set every grain's OD to bore − 2·(liner + casting tube). Atomic --
+        if any grain would become invalid, nothing changes."""
+        radius = self._hardware_grain_od() / 2.0
+        if radius <= 0.0:
+            QMessageBox.warning(self, "No room",
+                                "Liner and casting tube leave no bore.")
+            return
+        updated = []
+        for i, grain in enumerate(self._grains):
+            if "outer_radius" not in grain.properties:
+                QMessageBox.warning(
+                    self, "Cannot apply",
+                    f"grain {i + 1} ({grain.type}) has no outer_radius field.")
+                return
+            properties = dict(grain.properties)
+            properties["outer_radius"] = radius
+            candidate = GrainSpec(grain.type, properties, grain.inhibited_ends)
+            errors = [a for a in candidate.validate(i)
+                      if a.level is AlertLevel.ERROR]
+            if errors:
+                QMessageBox.warning(
+                    self, "Cannot apply",
+                    "The new OD would make a grain invalid; nothing was "
+                    "changed:\n" + "\n".join(str(e) for e in errors))
+                return
+            updated.append(candidate)
+        self._grains = updated
+        self._refresh_grain_list()
+        self._mark_modified()
+        QMessageBox.information(
+            self, "Applied",
+            f"All grain ODs set to {units.fmt_length_m(radius * 2.0)}.")
 
     # -- engine-dependent enabling ------------------------------------------------
 
@@ -663,6 +763,12 @@ class MotorPanel(QWidget):
             chamber_diameter=chamber_d,
             chamber_length=chamber_l,
             grain_temp=self.grain_temp_c.value() + 273.15,   # C -> K, once
+            case_material=self.case_material_combo.currentText(),
+            case_wall=self.case_wall.value() * MM,
+            meop_margin=self.meop_margin_pct.value() / 100.0,
+            safety_factor=self.safety_factor.value(),
+            liner_thickness=self.liner_thickness.value() * MM,
+            casting_tube_thickness=self.casting_tube_thickness.value() * MM,
         )
         return MotorConfig(
             grains=[GrainSpec(g.type, dict(g.properties), g.inhibited_ends)
@@ -709,6 +815,14 @@ class MotorPanel(QWidget):
             self.ignition_mode_combo.setCurrentIndex(mode_index)
         self.ignition_height_pct.setValue(rsim.ignition_height_pct)
         self.grain_temp_c.setValue(rsim.grain_temp - 273.15)   # K -> C, once
+        material_index = self.case_material_combo.findText(rsim.case_material)
+        if material_index >= 0:
+            self.case_material_combo.setCurrentIndex(material_index)
+        self.case_wall.setValue(rsim.case_wall / MM)
+        self.meop_margin_pct.setValue(rsim.meop_margin * 100.0)
+        self.safety_factor.setValue(rsim.safety_factor)
+        self.liner_thickness.setValue(rsim.liner_thickness / MM)
+        self.casting_tube_thickness.setValue(rsim.casting_tube_thickness / MM)
 
         known = (config.propellant.name in BUILTIN_PROPELLANTS
                  or config.propellant.name in self._user_propellants)

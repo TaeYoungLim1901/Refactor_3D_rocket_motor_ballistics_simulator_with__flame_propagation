@@ -198,6 +198,15 @@ class RsimExtras:
     # ext/twophase at engine intake. The default equals Propellant.t_ref's
     # default, so a pre-6.2 document loads as an exact no-op.
     grain_temp: float = 293.15
+    # Hardware sizing inputs (Step 6.3) -- analysis-only state, read by
+    # ext/hardware through the GUI; no engine touches them. case_wall = 0
+    # means "not sized" and hides the hardware statistics.
+    case_material: str = "6061-T6 aluminum"
+    case_wall: float = 0.0                   # m
+    meop_margin: float = 0.10                # fraction on peak Pc
+    safety_factor: float = 1.5
+    liner_thickness: float = 0.0             # m
+    casting_tube_thickness: float = 0.0      # m
 
     def validate(self):
         alerts = []

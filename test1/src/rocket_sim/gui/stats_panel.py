@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from rocket_sim import nozzle
 from rocket_sim.constants import G0, GAMMA, KNSB_RHO_P, P_AMBIENT
+from rocket_sim.ext import hardware
 from rocket_sim.gui import units
 
 _PLACEHOLDER_TEXT = "Run a simulation to see statistics."
@@ -57,6 +58,11 @@ _FIELDS_RIGHT = [
     ("cf_ideal", "Ideal thrust coefficient"),
     ("cf_delivered", "Delivered thrust coefficient"),
     ("g_peak", "Peak mass flux"),
+    # Hardware sizing (Step 6.3); populated only when a case wall is set.
+    ("meop", "MEOP"),
+    ("case_wall", "Case wall (vs minimum)"),
+    ("case_mass", "Case tube mass"),
+    ("mass_fraction", "Propellant mass fraction"),
 ]
 
 # Total-impulse class letters: A = (1.25, 2.5] N*s, doubling per letter.
@@ -192,6 +198,30 @@ class StatsPanel(QWidget):
         g_peak = meta.get("g_peak")
         if g_peak:
             self._labels["g_peak"].setText(f"{g_peak:.1f} kg/(m²·s)")
+
+        # Hardware sizing rows (Step 6.3): the same size_case the post-run
+        # warning uses, so the row and the alert cannot disagree.
+        hw = meta.get("hardware")
+        if hw:
+            report = hardware.size_case(
+                pc.max(), hardware.MATERIALS[hw["material"]], hw["wall"],
+                hw["margin"], hw["safety_factor"], hw["bore"], hw["length"])
+            self._labels["meop"].setText(
+                f"{prefs.from_si('pressure', report.meop):.3f} {pressure_unit}"
+                f"  (burst ~{prefs.from_si('pressure', report.burst):.1f} "
+                f"{pressure_unit})")
+            verdict = "OK" if report.ok else "UNDERSIZED"
+            if not report.thin_wall:
+                verdict += ", t/D > 0.1 (thin-wall formula out of range)"
+            self._labels["case_wall"].setText(
+                f"{units.fmt_length_m(report.wall)} "
+                f"(min {units.fmt_length_m(report.t_min)}) — {verdict}")
+            self._labels["case_mass"].setText(
+                f"{prefs.from_si('mass', report.case_mass):.2f} "
+                f"{prefs.label('mass')} (tube only)")
+            if m_prop:
+                fraction = m_prop / (m_prop + report.case_mass) * 100.0
+                self._labels["mass_fraction"].setText(f"{fraction:.1f} %")
 
         self._status.setText("Simulation complete.")
         self._export_btn.setEnabled(True)

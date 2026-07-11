@@ -30,6 +30,18 @@ RsimExtras.grain_temp(K; GUI는 Propellant 컴포넌트에 °C 입력, 변환은
 가스상 (k,T₀,M) 탭 전용. 실측: 혼합 탭에 ψ=0.2/Cs=2000 → c* −9.57%(계획서 −5~−10% 밴드), ψ=0.44 →
 −23.4%(이중 계상의 크기). 기본 모터 0d_qs: ψ=0.44 → peak −43%/It −24.5%; σp=0.0032·±40K →
 peak +14.8%/−23.6%, It ±1.6% 이내(같은 질량 배출 — 올바른 서명). 테스트 463개.
+**6.4a 완료 (판정: 가능)**: rocketcea 1.2.3이 **cp314 휠 제공** — 계획서의 실패 예상(py3.12 별도 venv)은
+폐기, 본 venv에 설치·핀. KNSB 65/35 커스텀 카드(KNO3/sorbitol 문헌 생성열)로 Tc=1594.9K@5MPa(Nakka
+~1600K 정합). **get_Tcomb은 Rankine 반환**. CEA 챔버 MW 35.4 vs openMotor 유효 M 39.9는 규약 차 —
+6.4b는 가스상 γ/M + 응축분율 ψ를 추출해 **6.2의 ψ 기구로 연결**할 것(유효 M을 굽지 말 것).
+상세 `docs/thermochem_feasibility.md`.
+**6.3 코딩 완료, GUI 확인 대기**: `ext/hardware.py`(재료 4종 MatWeb/ASM 전형값 — 6061-T6 276MPa/2700 등,
+MEOP=max(Pc)(1+margin), thin-wall t_min=MEOP·SF·r_i/σ_y, t/D>0.1 플래그, burst=σ_y·t/r, 튜브 질량만 —
+폐쇄부/노즐 추정 안 함(라벨 명시), `size_case` 단일 판정 소스). GUI: **6번째 컴포넌트 "Hardware"**(재료/
+벽두께/margin/SF/라이너/캐스팅튜브 — RsimExtras 저장·watch·undo), Statistics에 MEOP(+burst)/벽 판정/
+튜브질량/추진제 질량분율 4행(wall=0이면 숨김), 런 종료 시 UNDERSIZED면 경고 다이얼로그(stats와 같은
+size_case → 불일치 불가). **"Apply liner/tube to grain OD" 명시 버튼**(전 그레인 OD=보어−2(라이너+튜브),
+원자적 — 하나라도 무효면 무변경). 테스트 473개.
 **6.1 상세 (완료 기록)**: `fileio/testdata.py`(구분자 스니핑 테이블 로더 + burn_window 5% 규약),
 `ext/characterize.py`(Saint-Robert log-log LSQ, 단일시험 압력적분 — 엔진의 `cd·pc·at/(η·c*)` 체인의 역연산,
 η_c* = (At∫Pc dt/m_p)/c*_ideal, 다중시험 r̄=W/t_b 점), Results 오버레이(점선; SI 저장 + 런마다 표시단위
@@ -114,7 +126,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 5.5 | Undo/Redo + Theory/About + CSV/ENG export (+.bsx 선택) | M | USER | ✅ 확인됨 | f8e0daa+97a458b |
 | 6.1 | 실측 오버레이 + a/n·c*eff 특성화 | M | USER | ✅ 확인됨 | 9f19d23 |
 | 6.2 | two-phase 손실 + σp 온도 민감도 | M | USER | ✅ 확인됨 | 42a683f |
-| 6.3 | 케이스/하드웨어 모듈 | M | USER | ⬜ | |
+| 6.3 | 케이스/하드웨어 모듈 | M | USER | ✅ **← GUI 확인 대기** | |
 | 6.4a | RocketCEA 스파이크 (타임박스) | S | headless | ✅ **가능** — cp314 휠 존재, KNSB Tc 1595K 검증 | |
 | 6.4b | 테이블 기반 열화학 | M | USER | ⬜ | |
 | 7.1 | ChamberModel+GrainState3D 추출 (비트 동일) | L | headless | ⬜ | |

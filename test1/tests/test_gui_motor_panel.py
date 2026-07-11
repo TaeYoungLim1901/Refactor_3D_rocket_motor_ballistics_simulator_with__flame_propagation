@@ -290,6 +290,65 @@ def test_widgets_mark_the_panel_dirty(panel):
     assert panel.is_modified()
 
 
+def test_hardware_inputs_round_trip_and_mark_dirty(panel):
+    """Step 6.3: the six hardware inputs live in the document (RsimExtras)
+    and are watched like every other widget."""
+    panel.clear_modified()
+    panel.case_wall.setValue(2.0)
+    assert panel.is_modified()
+    panel.case_material_combo.setCurrentText("4130 steel (normalized)")
+    panel.meop_margin_pct.setValue(15.0)
+    panel.safety_factor.setValue(2.0)
+    panel.liner_thickness.setValue(1.5)
+    panel.casting_tube_thickness.setValue(1.0)
+
+    config = panel.to_motor_config()
+    rsim = config.rsim
+    assert rsim.case_material == "4130 steel (normalized)"
+    assert rsim.case_wall == pytest.approx(2.0e-3)
+    assert rsim.meop_margin == pytest.approx(0.15)
+    assert rsim.safety_factor == pytest.approx(2.0)
+    assert rsim.liner_thickness == pytest.approx(1.5e-3)
+    assert rsim.casting_tube_thickness == pytest.approx(1.0e-3)
+
+    other = MotorPanel()
+    other.apply_motor_config(config)
+    assert other.case_material_combo.currentText() == "4130 steel (normalized)"
+    assert other.case_wall.value() == pytest.approx(2.0, rel=1e-9)
+    assert other.liner_thickness.value() == pytest.approx(1.5, rel=1e-9)
+
+
+def test_apply_bore_resizes_every_grain_atomically(panel, monkeypatch):
+    """The liner -> grain OD action is explicit and atomic: all grains take
+    bore - 2(liner+tube), and an OD that would invalidate ANY grain changes
+    NOTHING."""
+    from rocket_sim.gui import motor_panel as panel_module
+    monkeypatch.setattr(panel_module.QMessageBox, "information",
+                        staticmethod(lambda *a, **k: None))
+    warnings = []
+    monkeypatch.setattr(panel_module.QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: warnings.append(a[2])))
+
+    panel._grains.append(GrainSpec.from_params("bates",
+        grain_shapes.BatesGrainParams(0.030, 0.008, 0.050)))
+    panel._refresh_grain_list()
+    panel.liner_thickness.setValue(2.0)
+    panel.casting_tube_thickness.setValue(1.0)      # 60 - 2*3 = 54 mm OD
+    panel.clear_modified()
+    panel._apply_hardware_bore()
+    assert not warnings
+    assert all(g.to_params().outer_radius == pytest.approx(0.027, rel=1e-9)
+               for g in panel._grains)
+    assert panel.is_modified()
+
+    # a liner so thick the bore closes below a core: atomic refusal
+    before = [g.to_params().outer_radius for g in panel._grains]
+    panel.liner_thickness.setValue(23.0)            # 60 - 2*24 = 12 mm OD < core 20
+    panel._apply_hardware_bore()
+    assert warnings
+    assert [g.to_params().outer_radius for g in panel._grains] == before
+
+
 def test_grain_temperature_round_trips_in_kelvin(panel):
     """Step 6.2: the widget shows Celsius, the document stores Kelvin, and
     the conversion happens exactly once in each adapter."""
