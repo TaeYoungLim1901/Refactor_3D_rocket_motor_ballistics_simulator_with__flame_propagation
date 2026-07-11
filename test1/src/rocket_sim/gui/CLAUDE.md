@@ -116,25 +116,34 @@ grain the model lets burn, not just to c* and Cf.
   a Yes/No dialog shown only past the soft limit. `_configure_3d` then calls
   `make_grid_isotropic(..., warn_over_soft_limit=False)`.
 
-## Results area (Step 5.3)
-- PlotPanel is four `_PlotCell`s (own canvas + channel combo each, 2x2) over a
-  time slider. It is deliberately physics-dumb: main_window prepares every
-  series (`_series_from_channels` — display units, one column per grain,
-  legend names) and the panel only stores/selects/draws. Two feeds:
-  `set_data(time, series, defaults)` for 0D wholesale, `begin_run` +
+## Results area (Step 5.3; revised at its gate)
+- PlotPanel is ONE plot with a channel combo over a time slider. It started
+  as a 2x2 grid of selectable cells; the user cut it to a single large plot
+  ("with a combo, four panes are redundant") — do not bring the grid back.
+  It is deliberately physics-dumb: main_window prepares every series
+  (`_series_from_channels` — display units, one column per grain, legend
+  names) and the panel only stores/selects/draws. Two feeds:
+  `set_data(time, series, default)` for 0D wholesale, `begin_run` +
   `append_sample` for the stepped 3D path. Introspect with `sample_count()` /
   `series(name)` — the old `t_data`/`pc_data` lists are gone.
+- Live axes must never autoscale per sample: that refit every macro step and
+  visibly wobbled the plot (user gate feedback). `_expand_only_limits` grows
+  the limits only when data exceeds them, in 25% headroom jumps; the final
+  redraw (`live=False`) snaps to a tight fit. A test pins never-shrinks and
+  zero rescales on falling samples.
 - The slider emits `cursor_moved(index)`; main_window routes it to the grain
   image (`set_sample`) and, for a finished 3D run with the view enabled, to
   `viz_panel.show_time(t)` (nearest cached frame; frames only cover the
   burning phase, so blowdown times park on the last frame).
-- `grain_image_panel.GrainImagePanel` draws each grain's DISPLAY web map with
-  the front contour at the slider's sample: the contour level IS the
-  `regression` channel value (the map's level set at web w is the burning
-  outline after burning w — that is regression2d's own construction).
-  The maps ship in the `sim0d_done` payload (`sim_worker._display_maps`,
-  DISPLAY_MAP_DIM=300, NaN outside the OD, None for conical/endburner —
-  no 2D cross-section). The physics never reads these maps.
+- `grain_image_panel.GrainImagePanel` paints what REMAINS of the grain at the
+  slider's sample: propellant tan, burned near-white, the front as a red
+  contour whose level IS the `regression` channel value (the map's level set
+  at web w is the burning outline after burning w — regression2d's own
+  construction). The first rendering showed the raw web-distance gradient
+  with only the thin contour moving, which read as static (gate feedback) —
+  keep the emptying-out rendering. Maps ship in the `sim0d_done` payload
+  (`sim_worker._display_maps`, DISPLAY_MAP_DIM=300, NaN outside the OD, None
+  for conical/endburner). The physics never reads them.
 - web_map arrays are indexed [x, y] (meshgrid "ij"): imshow needs `.T` plus
   `origin="lower"`, and the contour must use the same transpose or the front
   is mirrored for asymmetric ports (moon, C grain).

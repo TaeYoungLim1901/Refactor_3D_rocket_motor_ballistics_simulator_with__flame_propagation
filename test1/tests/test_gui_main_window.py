@@ -155,17 +155,62 @@ def test_per_grain_channels_carry_one_column_per_grain(app, window):
     assert window.grain_image_panel.grain_combo.count() == 2
 
 
-def test_a_channel_combo_switches_what_a_cell_shows(app, window):
+def test_the_channel_combo_switches_the_plot(app, window):
     panel = window.motor_panel
     panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_qs"))
     window.start()
     assert _pump_until(app, lambda: panel.start_button.isEnabled())
 
-    cell = window.plot_panel._cells[0]
-    assert cell.selected() == "Pressure [MPa]"
-    cell.combo.setCurrentText("Web left [mm]")
+    plot = window.plot_panel
+    assert plot.selected() == "Pressure [MPa]"
+    plot.combo.setCurrentText("Web left [mm]")
     app.processEvents()
-    assert cell.ax.get_ylabel() == "web left [mm]"
+    assert plot.ax.get_ylabel() == "web left [mm]"
+
+
+def test_live_axes_only_ever_expand():
+    """The wobble fix: during a stepped run the axes must never shrink, and
+    must grow in headroom jumps rather than refitting on every sample."""
+    from rocket_sim.gui.plot_panel import PlotPanel
+    plot = PlotPanel()
+    plot.begin_run({"Pressure [MPa]": {"label": "Pc", "columns": [[]],
+                                       "legend": [None]}}, "Pressure [MPa]")
+    limits = []
+    for i, value in enumerate([1.0, 2.0, 1.5, 1.9, 1.2, 0.8]):
+        plot.append_sample(0.05 * (i + 1), {"Pressure [MPa]": value})
+        limits.append((plot.ax.get_xlim()[1], plot.ax.get_ylim()[1]))
+    # never shrinks ...
+    for (x0, y0), (x1, y1) in zip(limits, limits[1:]):
+        assert x1 >= x0 and y1 >= y0
+    # ... and the y-limit stopped moving once the peak was behind it: the
+    # falling samples caused zero rescales (this is what removed the wobble).
+    assert limits[1][1] == limits[-1][1]
+    # headroom, so the curve is not glued to the frame
+    assert limits[-1][1] >= 2.0 * 1.25
+
+
+def test_the_grain_image_empties_as_time_advances(app, window):
+    """The gate feedback: the image must MOVE. Early sample -> most of the map
+    is propellant (1.0); late sample -> most is burned (0.0)."""
+    import numpy as np
+    panel = window.motor_panel
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_qs"))
+    window.start()
+    assert _pump_until(app, lambda: panel.start_button.isEnabled())
+
+    image = window.grain_image_panel
+    web_map = image._maps[0]["web_map"]
+
+    def remaining_fraction(sample):
+        image.set_sample(sample)
+        regression = image._regressions[sample][0]
+        remaining = np.nansum(web_map > regression)
+        return remaining / np.sum(~np.isnan(web_map))
+
+    early, late = remaining_fraction(1), remaining_fraction(
+        len(image._regressions) - 1)
+    assert early > 0.8
+    assert late < 0.05
 
 
 def test_the_transient_engine_reads_lower_than_quasi_steady(app, window):

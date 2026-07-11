@@ -1,13 +1,16 @@
-"""Grain regression image (Step 5.3): the web map, with the burning front at
-the slider's instant.
+"""Grain regression image (Step 5.3): the grain emptying out as time scrubs.
 
 For a 0D run the worker ships each grain's DISPLAY web map -- the same
 `skfmm.distance` field `regression2d` burns along, at a coarser display
-resolution -- and this panel shows it as an image: color is the web distance a
-surface element burns through, and the red contour is the front's position at
-the time selected on the results slider (the level set {web_map == regression}
-IS the burning outline at that regression depth, which is the whole point of
-the map).
+resolution. At the slider's sample this panel paints what is LEFT: propellant
+(web_map > regression) in solid color, the burned region in near-white, and
+the front itself as a red contour. Scrubbing the slider visibly consumes the
+grain -- the first rendering showed the raw web-distance gradient with only a
+thin moving contour, which read as a static picture (user gate feedback).
+
+The picture is the model, not an illustration: the level set
+{web_map == regression} IS the burning outline after burning that web, which
+is regression2d's own construction.
 
 Shapes without a 2D cross-section (conical, end burner) get a caption instead;
 3D runs have their own view (the 3D tab) and leave this panel at its
@@ -16,10 +19,16 @@ placeholder.
 
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.colors import ListedColormap
 from matplotlib.figure import Figure
 from PySide6.QtWidgets import QComboBox, QLabel, QVBoxLayout, QWidget
 
 _PLACEHOLDER = "0D runs show the grain\nregression map here."
+
+# 0 = burned away (near-white), 1 = propellant remaining (tan, the same color
+# the 3D view paints the grain). NaN (outside the OD) renders transparent.
+_GRAIN_CMAP = ListedColormap(["#f5f5f5", "#d2b48c"]).with_extremes(
+    bad=(0.0, 0.0, 0.0, 0.0))
 
 
 class GrainImagePanel(QWidget):
@@ -104,15 +113,27 @@ class GrainImagePanel(QWidget):
             web_map, cell = entry["web_map"], entry["cell"]
             half = web_map.shape[0] * cell / 2.0
             extent = (-half, half, -half, half)
+            # Propellant remaining at this instant: 1 where the front has not
+            # yet reached (web_map > regression), 0 where it has burned
+            # through, NaN (transparent) outside the OD. Scrubbing the slider
+            # eats the tan region away -- the image moves with time.
+            remaining = np.where(np.isnan(web_map),
+                                 np.nan, (web_map > regression).astype(float))
             # .T + origin="lower": web_map is indexed [x, y] (meshgrid "ij");
             # imshow wants rows = y.
-            ax.imshow(web_map.T * 1e3, origin="lower", extent=extent,
-                      cmap="viridis")
+            ax.imshow(remaining.T, origin="lower", extent=extent,
+                      cmap=_GRAIN_CMAP, vmin=0.0, vmax=1.0,
+                      interpolation="nearest")
             if 0.0 < regression < entry["wall_web"]:
                 ax.contour(web_map.T, levels=[regression], origin="lower",
                            extent=extent, colors="red", linewidths=1.4)
-            ax.set_xlim(-half, half)
-            ax.set_ylim(-half, half)
+            # The case wall (the map spans exactly the OD), so a fully burned
+            # grain still shows its outline.
+            theta = np.linspace(0.0, 2.0 * np.pi, 181)
+            ax.plot(half * np.cos(theta), half * np.sin(theta),
+                    color="0.3", linewidth=1.0)
+            ax.set_xlim(-half * 1.03, half * 1.03)
+            ax.set_ylim(-half * 1.03, half * 1.03)
             ax.set_aspect("equal")
         consumed = (min(regression / entry["wall_web"], 1.0) * 100.0
                     if entry is not None and entry["wall_web"] > 0.0 else 0.0)

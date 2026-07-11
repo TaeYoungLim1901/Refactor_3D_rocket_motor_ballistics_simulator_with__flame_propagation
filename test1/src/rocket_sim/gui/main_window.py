@@ -45,8 +45,9 @@ from rocket_sim.gui.theory_panel import TheoryPanel
 
 STEP_RE_ARM_DELAY_MS = 10
 
-# The four live channels of a 3D run and the results grid's default combos.
+# The live channels of a 3D run; the plot opens on pressure.
 _3D_SERIES = ("Pressure [MPa]", "Thrust [N]", "Burn area [cm²]", "Kn [-]")
+_DEFAULT_CHANNEL = "Pressure [MPa]"
 
 
 def _single(label, values=()):
@@ -345,7 +346,7 @@ class MainWindow(QMainWindow):
         at = self._stats_meta["at"] if self._stats_meta else 0.0
         throat_diameter = math.sqrt(4.0 * at / math.pi) if at else 0.0
         series = _series_from_channels(channels, throat_diameter)
-        self.plot_panel.set_data(channels["time"], series, _3D_SERIES)
+        self.plot_panel.set_data(channels["time"], series, _DEFAULT_CHANNEL)
 
         # The stats panel keeps its SI history contract.
         ab_column = [v * 1e-4 for v in series["Burn area [cm²]"]["columns"][0]]
@@ -408,7 +409,7 @@ class MainWindow(QMainWindow):
         self.plot_panel.begin_run(
             {name: _single(label) for name, label in zip(
                 _3D_SERIES, ("Pc [MPa]", "F [N]", "Ab [cm²]", "Kn [-]"))},
-            _3D_SERIES)
+            _DEFAULT_CHANNEL)
         self.grain_image_panel.clear()
         self.stats_panel.clear()
         self._run_engine = "3d"
