@@ -36,7 +36,6 @@ from PySide6.QtWidgets import (
 from rocket_sim import geometry
 from rocket_sim.alerts import AlertLevel
 from rocket_sim.gui.document import MotorDocument
-from rocket_sim.gui.grain_image_panel import GrainImagePanel
 from rocket_sim.gui.motor_panel import MotorPanel
 from rocket_sim.gui.plot_panel import PlotPanel
 from rocket_sim.gui.sim_worker import SimWorker
@@ -166,19 +165,14 @@ class MainWindow(QMainWindow):
         viz_layout.addStretch(1)
         self.viz_enable_check.toggled.connect(self._on_viz_toggled)
 
-        # Results tab: the 2x2 selectable plots with the grain-regression
-        # image beside them, both driven by the plot panel's time slider.
-        self.grain_image_panel = GrainImagePanel()
-        self.grain_image_panel.setFixedWidth(300)
-        results_tab = QWidget()
-        results_layout = QHBoxLayout(results_tab)
-        results_layout.setContentsMargins(0, 0, 0, 0)
-        results_layout.addWidget(self.plot_panel, stretch=1)
-        results_layout.addWidget(self.grain_image_panel)
+        # The slider's cursor drives the 3D playback; the grain-regression
+        # image that briefly sat beside the plot was cut at the 5.3 gate (a 0D
+        # burn finishes too fast to read as animation, and the editor column's
+        # cross-section preview already answers "what shape is this").
         self.plot_panel.cursor_moved.connect(self._on_cursor_moved)
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(results_tab, "Results")
+        self.tabs.addTab(self.plot_panel, "Results")
         self.tabs.addTab(self.stats_panel, "Statistics")
         self.tabs.addTab(self._viz_tab, "3D View")
         self.tabs.addTab(self.theory_panel, "Theory")
@@ -215,7 +209,6 @@ class MainWindow(QMainWindow):
         self._g_peak = 0.0
         self._stats_meta = None
         self._run_engine = None      # engine of the run the results belong to
-        self._grain_names = []
 
         self.document = MotorDocument(self.motor_panel, self)
         self.document.changed.connect(self._update_title)
@@ -321,8 +314,6 @@ class MainWindow(QMainWindow):
         self.reset()
         self.motor_panel.start_button.setEnabled(False)
         self._run_engine = config.rsim.engine
-        self._grain_names = [f"{i + 1}. {g.type}"
-                             for i, g in enumerate(config.grains)]
         envelope = sum(
             math.pi * g.to_params().outer_radius**2 * g.to_params().length
             for g in config.grains)
@@ -357,9 +348,6 @@ class MainWindow(QMainWindow):
             "ab": ab_column,
         }
 
-        self.grain_image_panel.set_motor(
-            payload["grain_maps"], self._grain_names, channels["regression"])
-
         meta = dict(self._stats_meta or {})
         meta["port_area0"] = payload.get("port_area0")
         meta["g_peak"] = payload.get("peak_mass_flux", 0.0)
@@ -370,9 +358,8 @@ class MainWindow(QMainWindow):
                 self, "Simulation notes", "\n".join(payload["alerts"]))
 
     def _on_cursor_moved(self, index):
-        """The results slider: move the grain image's front contour (0D) and
-        park the 3D playback on the nearest frame (3D, once built)."""
-        self.grain_image_panel.set_sample(index)
+        """The results slider parks a finished 3D run's playback on the frame
+        nearest the selected time."""
         if (self._run_engine == "3d" and self.viz_panel is not None
                 and index < len(self._history["t"])):
             self.viz_panel.show_time(self._history["t"][index])
@@ -410,7 +397,6 @@ class MainWindow(QMainWindow):
             {name: _single(label) for name, label in zip(
                 _3D_SERIES, ("Pc [MPa]", "F [N]", "Ab [cm²]", "Kn [-]"))},
             _DEFAULT_CHANNEL)
-        self.grain_image_panel.clear()
         self.stats_panel.clear()
         self._run_engine = "3d"
         self._max_time = cfg["max_time"]
@@ -445,10 +431,8 @@ class MainWindow(QMainWindow):
         self._g_peak = 0.0
         self._stats_meta = None
         self._run_engine = None
-        self._grain_names = []
         self.motor_panel.start_button.setEnabled(True)
         self.plot_panel.reset()
-        self.grain_image_panel.clear()
         if self.viz_panel is not None:
             self.viz_panel.clear()
         self.stats_panel.clear()

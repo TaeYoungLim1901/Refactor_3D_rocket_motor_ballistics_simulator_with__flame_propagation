@@ -12,42 +12,11 @@ Two run modes share the thread:
     back in one sim0d_done payload.
 """
 
-import numpy as np
 from PySide6.QtCore import QObject, Signal, Slot
 
 from rocket_sim import sim0d
 from rocket_sim.ballistics import SimulationState
-from rocket_sim.regression2d import GrainRegressionMap, regression_for
-
-# Resolution of the DISPLAY web maps shipped with a 0D result (grain_image_
-# panel). Deliberately coarser than settings.map_dim: 300 px across the
-# diameter draws smoothly at panel size and builds in tens of milliseconds,
-# and the physics never reads these.
-DISPLAY_MAP_DIM = 300
-
-
-def _display_maps(motor_config):
-    """Per grain: the web-distance map for the regression image, NaN outside
-    the grain, or None for shapes without a 2D cross-section (conical's core
-    varies along z; an end burner has no port at all)."""
-    maps = []
-    for grain in motor_config.grains:
-        if grain.type in ("conical", "endburner"):
-            maps.append(None)
-            continue
-        params = grain.to_params()
-        display = GrainRegressionMap(grain.type, params, grain.inhibited_ends,
-                                     map_dim=DISPLAY_MAP_DIM)
-        radius = params.outer_radius
-        centers = -radius + (np.arange(DISPLAY_MAP_DIM) + 0.5) * display.cell
-        x, y = np.meshgrid(centers, centers, indexing="ij")
-        inside = np.hypot(x, y) <= radius
-        maps.append({
-            "web_map": np.where(inside, display.web_map, np.nan),
-            "cell": display.cell,
-            "wall_web": display.wall_web,
-        })
-    return maps
+from rocket_sim.regression2d import regression_for
 
 
 class SimWorker(QObject):
@@ -86,7 +55,6 @@ class SimWorker(QObject):
                 propellant_mass=result.propellant_mass(),
                 peak_mass_flux=result.peak_mass_flux(),
                 port_area0=port_area0,
-                grain_maps=_display_maps(motor_config),
             )
         self.sim0d_done.emit(payload)
 

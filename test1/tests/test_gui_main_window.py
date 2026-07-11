@@ -111,10 +111,9 @@ def test_a_zero_d_run_crosses_the_worker_thread_end_to_end(app, window, engine):
     assert window.stats_panel._export_btn.isEnabled()
 
 
-def test_the_results_slider_drives_cursor_and_grain_image(app, window):
-    """Step 5.3's spine: after a 0D run the slider selects a sample, every
-    subplot gets a cursor line, and the grain image's front contour follows
-    the regression channel at that sample."""
+def test_the_results_slider_scrubs_a_cursor(app, window):
+    """After a 0D run the slider selects a sample, the cursor line lands on
+    its time, and cursor_moved carries the index (the 3D playback hook)."""
     panel = window.motor_panel
     panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_qs"))
     window.start()
@@ -123,8 +122,6 @@ def test_the_results_slider_drives_cursor_and_grain_image(app, window):
     plot = window.plot_panel
     last = plot.sample_count() - 1
     assert plot.slider.maximum() == last
-    image = window.grain_image_panel
-    assert image._maps and image._maps[0] is not None      # a BATES has a map
 
     seen = []
     plot.cursor_moved.connect(seen.append)
@@ -132,10 +129,8 @@ def test_the_results_slider_drives_cursor_and_grain_image(app, window):
     plot.slider.setValue(middle)
     app.processEvents()
     assert seen == [middle]
-    assert image._sample == middle
-    # the caption reads the regression at that sample, in mm
-    expected = window._history and image._regressions[middle][0] * 1e3
-    assert f"{expected:.2f}" in image.caption.text()
+    assert plot._cursor is not None
+    assert plot._cursor.get_xdata()[0] == pytest.approx(plot.time_at(middle))
 
 
 def test_per_grain_channels_carry_one_column_per_grain(app, window):
@@ -151,8 +146,6 @@ def test_per_grain_channels_carry_one_column_per_grain(app, window):
 
     assert len(window.plot_panel.series("Regression [mm]")) == 2
     assert len(window.plot_panel.series("Pressure [MPa]")) == 1
-    # both grains are offered in the image panel's combo
-    assert window.grain_image_panel.grain_combo.count() == 2
 
 
 def test_the_channel_combo_switches_the_plot(app, window):
@@ -187,30 +180,6 @@ def test_live_axes_only_ever_expand():
     assert limits[1][1] == limits[-1][1]
     # headroom, so the curve is not glued to the frame
     assert limits[-1][1] >= 2.0 * 1.25
-
-
-def test_the_grain_image_empties_as_time_advances(app, window):
-    """The gate feedback: the image must MOVE. Early sample -> most of the map
-    is propellant (1.0); late sample -> most is burned (0.0)."""
-    import numpy as np
-    panel = window.motor_panel
-    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_qs"))
-    window.start()
-    assert _pump_until(app, lambda: panel.start_button.isEnabled())
-
-    image = window.grain_image_panel
-    web_map = image._maps[0]["web_map"]
-
-    def remaining_fraction(sample):
-        image.set_sample(sample)
-        regression = image._regressions[sample][0]
-        remaining = np.nansum(web_map > regression)
-        return remaining / np.sum(~np.isnan(web_map))
-
-    early, late = remaining_fraction(1), remaining_fraction(
-        len(image._regressions) - 1)
-    assert early > 0.8
-    assert late < 0.05
 
 
 def test_the_transient_engine_reads_lower_than_quasi_steady(app, window):

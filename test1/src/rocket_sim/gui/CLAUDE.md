@@ -93,8 +93,8 @@ grain the model lets burn, not just to c* and Cf.
   interleaves two chains → overlapping step requests).
 - `step_done` payload keys: t, pc, thrust, ab, phi, active, burned_out,
   m_prop, port_area0, g_max. `sim0d_done` keys: success, alerts, channels,
-  burn_time, impulse, propellant_mass, peak_mass_flux, port_area0,
-  grain_maps. Add keys, never rename.
+  burn_time, impulse, propellant_mass, peak_mass_flux, port_area0. Add keys,
+  never rename.
 - Dirty-flag: every new config widget MUST be registered in `MotorPanel.
   _watch(...)` or Start won't reconfigure after the user edits it. `_watch`
   branches on widget type (QComboBox → currentIndexChanged, QCheckBox →
@@ -131,22 +131,17 @@ grain the model lets burn, not just to c* and Cf.
   the limits only when data exceeds them, in 25% headroom jumps; the final
   redraw (`live=False`) snaps to a tight fit. A test pins never-shrinks and
   zero rescales on falling samples.
-- The slider emits `cursor_moved(index)`; main_window routes it to the grain
-  image (`set_sample`) and, for a finished 3D run with the view enabled, to
-  `viz_panel.show_time(t)` (nearest cached frame; frames only cover the
-  burning phase, so blowdown times park on the last frame).
-- `grain_image_panel.GrainImagePanel` paints what REMAINS of the grain at the
-  slider's sample: propellant tan, burned near-white, the front as a red
-  contour whose level IS the `regression` channel value (the map's level set
-  at web w is the burning outline after burning w — regression2d's own
-  construction). The first rendering showed the raw web-distance gradient
-  with only the thin contour moving, which read as static (gate feedback) —
-  keep the emptying-out rendering. Maps ship in the `sim0d_done` payload
-  (`sim_worker._display_maps`, DISPLAY_MAP_DIM=300, NaN outside the OD, None
-  for conical/endburner). The physics never reads them.
-- web_map arrays are indexed [x, y] (meshgrid "ij"): imshow needs `.T` plus
-  `origin="lower"`, and the contour must use the same transpose or the front
-  is mirrored for asymmetric ports (moon, C grain).
+- The slider emits `cursor_moved(index)`; main_window routes it to
+  `viz_panel.show_time(t)` for a finished 3D run with the view enabled
+  (nearest cached frame; frames only cover the burning phase, so blowdown
+  times park on the last frame).
+- There is NO grain-regression image beside the plot. It was built (web-map
+  imshow + front contour, then an emptying-out rendering) and CUT at the 5.3
+  gate: a 0D burn returns instantly, so it never read as animation, and the
+  editor column's cross-section preview already answers "what shape is
+  this". Don't resurrect it without being asked. If a per-grain web display
+  ever returns, remember web maps are indexed [x, y] ("ij") — imshow/contour
+  need `.T` + `origin="lower"` or asymmetric ports render mirrored.
 
 ## Layout decisions (user-driven; don't regress)
 - MotorPanel = ONE narrow fixed-width column (430 px scroll area, vertical
