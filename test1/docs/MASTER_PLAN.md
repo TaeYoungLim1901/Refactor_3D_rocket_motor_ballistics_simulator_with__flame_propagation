@@ -4,10 +4,12 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: **Step 5.1** — 단, 그 전에 4.5의 GUI 확인 게이트
+## ▶ 다음에 할 일: **Step 5.2** — 단, 그 전에 4.5·5.1 GUI 확인 게이트 2건
 
 **Phase 4 완료** (4.1~4.5). `docs/parity_report.md` 사용자 승인됨.
-4.5는 3D 물리를 바꿨다(peak Pc −1.5~−2.1%, Delivered ISP −0.29%) → GUI 확인 필요.
+**5.1 완료** (문서 컨트롤러 + File 메뉴). 대기 중인 USER GUI 확인 2건:
+- **4.5**: 3D 물리 변경(peak Pc −1.5~−2.1%, Delivered ISP −0.29%) — 그래프/통계 확인.
+- **5.1**: File > New/Open/Save/Save As, Import/Export .ric 동작 + 타이틀 dirty(*) 표시 확인.
 
 패리티 현황은 `docs/parity_report.md`. 요약: 해석 형상 6종은 반올림 오차, 맵 형상은 역적 ≤1.6% ·
 연소시간 ≤1스텝이며 후반에는 **의도적으로 발산**한다(openMotor가 케이스 접선 구간의 연소면을 지운다).
@@ -25,7 +27,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 `burnout_web_thres = 2.54e-5`, 종료는 피크 추력의 0.1%, 첫 샘플 `force = 0`,
 `mass` 채널의 한 스텝 지연, `FmmGrain.faceArea`의 savgol 평활.
 
-현재 상태: 테스트 **315개 통과**, 3D 골든 3종(4.5에서 재생성) + openMotor 골든 10종.
+현재 상태: 테스트 **336개 통과**, 3D 골든 3종(4.5에서 재생성) + openMotor 골든 10종.
 
 ## 상태 체크리스트
 
@@ -51,8 +53,8 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 4.2 | sim0d.py quasi-steady + CLI + BATES 패리티 | L | headless | ✅ | 78b73f5 |
 | 4.3 | 맵 형상 패리티 + massFlux 체인 | M | headless | ✅ | 3a2df5c |
 | 4.4 | 0D transient-ODE 변형 (보존형; QS 대비 −1.6/−2.7%) | M | USER(Phase말) | ✅ | |
-| 4.5 | **3D 챔버 ODE 보존형화** (물리 변경, 골든 재생성) | S | USER | ✅ **← GUI 확인 대기** | |
-| 5.1 | 문서 컨트롤러 + 메뉴바 (기존 GUI 위) | M | USER | ⬜ | |
+| 4.5 | **3D 챔버 ODE 보존형화** (물리 변경, 골든 재생성) | S | USER | ✅ | |
+| 5.1 | 문서 컨트롤러 + 메뉴바 (기존 GUI 위) | M | USER | ✅ **← GUI 확인 대기** | |
 | 5.2 | 단일 창 전환 + run_0d 워커 경로 | L | USER | ⬜ | |
 | 5.3 | 채널 셀렉터 + 타임 슬라이더 + 그레인 이미지 | M | USER | ⬜ | |
 | 5.4 | 추진제 편집기 + 단위 환경설정 | M | USER | ⬜ | |
@@ -582,8 +584,25 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   $\int\dot m_{out}\approx\int\dot m_{gen}$). 315개. Gate: **USER (GUI 확인)**.
 
 ### Phase 5 — GUI 개편 (openMotor식 단일 창)
-- **5.1 (M)** 기존 GUI 위에 문서 컨트롤러+메뉴바 먼저: `gui/document.py`, File(New/Open/Save/SaveAs/Import·Export .ric),
-  `param_panel`에 `to_motor_config()/apply_motor_config()` 어댑터. 탭 유지. **Gate: USER** (열기/저장 동작).
+- **5.1 (M, 완료)** 기존 GUI 위에 문서 컨트롤러 + File 메뉴: `gui/document.py`(`MotorDocument` —
+  New/Open/Save/SaveAs/Import·Export .ric, 현재 경로 + dirty 플래그 소유, 다이얼로그 실행),
+  `param_panel`에 `to_motor_config()/apply_motor_config()` 어댑터. 5개 탭 유지.
+
+  **핵심 설계**: `to_motor_config`는 `get_config()`를 재사용(저장이 실행과 같은 검증을 거치고 shape→params가
+  단일 소스). `apply_motor_config`는 그 역함수(수작업; 그레인 필드 추가 시 둘 다 고쳐야 함). 왕복은
+  위젯 소수 자릿수까지 정확 — `test_gui_document.py`가 형상별로 고정. **지름↔반경(×2)·점화기 g↔kg(×1e3)
+  경계를 양방향으로 넘는 유일한 지점.**
+
+  **함정 2건**: ① dirty 플래그가 둘 — `ParamPanel._is_modified`(다음 Start가 재구성해야 하나, Start가 클리어)
+  vs 문서의 `dirty`(미저장 편집 있나, save/load가 클리어). 같은 `config_changed` 시그널이 먹이되 클리어 시점이
+  다르다. ② `RsimExtras.chamber_diameter/length` 신설 — 엔진은 `vc_extra`만 읽지만 그건 보어를 역산 못 하므로
+  왕복용. 0 = unset → `_apply_chamber`가 그레인에 밀착 + vc_extra를 길이로 흡수. `from_dict`에서 optional이라
+  pre-5.1 `.rsim`도 로드됨.
+
+  임포트한 `.ric`은 **untitled**로 열림(Save가 .ric 손실 재export 대신 우리 .rsim을 쓴다) + engine은 항상 "3d"
+  (이 패널은 3D 솔버 GUI; `fileio/ric.py`가 단 0d_qs 태그는 5.2의 0D 경로에서 반영). `main_window`는 viz→VTK라
+  offscreen 임포트 불가 → 메뉴는 네이티브 무이벤트루프로, document/어댑터는 offscreen으로 테스트(336개).
+  **Gate: USER** (열기/저장 동작 + 타이틀 dirty 표시).
 - **5.2 (L)** 단일 창 전환: `main_window.py` 재작성, `motor_panel/grain_forms/editor_dialogs` 신설,
   `sim_worker.run_0d`(워커 스레드 전체 실행, progress/sim0d_done 시그널; 기존 3D 경로·payload 키 불변).
   우측: Results/Statistics/3D View(체크박스 최초 활성 시 **lazy 생성** — 0D 사용자는 VTK 미기동, offscreen 테스트 가능).

@@ -1,4 +1,5 @@
-"""Main GUI window: four tabs -- Parameters / 3D View / Graphs / Motor Statistics.
+"""Main GUI window: a File menu over four tabs -- Parameters / 3D View /
+Graphs / Motor Statistics.
 
 The simulation runs on a worker QThread. main_window uses a re-arm pattern
 (QTimer.singleShot scheduled from the step_done handler) rather than a raw
@@ -9,15 +10,21 @@ Compute and visualisation are decoupled (requirement 4): during the run the
 frame). When the run finishes, viz_panel.build_playback() turns the cache into
 a smooth, scrubbable animation. The Pc/F/Ab plots still update live every step
 (they are cheap).
+
+The File menu (New/Open/Save/Save As, Import/Export .ric) is a MotorDocument
+(gui/document.py) driving the ParamPanel through its motor-config adapters;
+main_window only owns the menu wiring and the window title.
 """
 
 import math
 
 from PySide6.QtCore import QThread, QTimer, Signal
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QHBoxLayout, QMainWindow, QMessageBox, QTabWidget, QWidget)
 
 from rocket_sim import geometry
+from rocket_sim.gui.document import MotorDocument
 from rocket_sim.gui.param_panel import ParamPanel
 from rocket_sim.gui.plot_panel import PlotPanel
 from rocket_sim.gui.sim_worker import SimWorker
@@ -34,8 +41,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Solid Rocket Motor Internal Ballistics Simulator")
-        self.resize(1400, 900)
+        self.resize(1400, 900)   # window title is set by _update_title below
 
         self.param_panel = ParamPanel()
         self.viz_panel = VizPanel()
@@ -59,6 +65,14 @@ class MainWindow(QMainWindow):
         tabs.addTab(self.stats_panel, "Motor Statistics")
         tabs.addTab(self.theory_panel, "Theory")
         self.setCentralWidget(tabs)
+
+        # File menu over the tabs: the document drives the ParamPanel through
+        # its motor-config adapters. Opening a document resets any run in
+        # progress so stale plots/frames do not linger under the new motor.
+        self.document = MotorDocument(self.param_panel, self)
+        self.document.changed.connect(self._update_title)
+        self._build_menu()
+        self._update_title()
 
         self._thread = QThread()
         self._worker = SimWorker()
@@ -84,6 +98,41 @@ class MainWindow(QMainWindow):
         self._history = {"t": [], "pc": [], "thrust": [], "ab": []}
         self._g_peak = 0.0
         self._stats_meta = None
+
+    def _build_menu(self):
+        """A File menu whose load actions (New/Open/Import) reset the running
+        simulation on success, so a stale playback never sits under a new
+        motor. Save/Export do not touch the run."""
+        file_menu = self.menuBar().addMenu("&File")
+
+        def add(label, slot, shortcut=None, resets=False):
+            action = QAction(label, self)
+            if shortcut is not None:
+                action.setShortcut(shortcut)
+            action.triggered.connect(
+                (lambda: self._load_action(slot)) if resets else slot)
+            file_menu.addAction(action)
+            return action
+
+        add("&New", self.document.new, QKeySequence.New, resets=True)
+        add("&Open...", self.document.open, QKeySequence.Open, resets=True)
+        add("&Save", self.document.save, QKeySequence.Save)
+        add("Save &As...", self.document.save_as, QKeySequence.SaveAs)
+        file_menu.addSeparator()
+        add("&Import openMotor .ric...", self.document.import_ric, resets=True)
+        add("&Export openMotor .ric...", self.document.export_ric)
+
+    def _load_action(self, operation):
+        """Run a document load (New/Open/Import) and, if it actually loaded,
+        drop any in-progress run so the panels start clean under the new motor.
+        """
+        if operation():
+            self.reset()
+
+    def _update_title(self):
+        self.setWindowTitle(
+            f"{self.document.title()} -- Solid Rocket Motor "
+            "Internal Ballistics Simulator")
 
     def _confirm_grid_cost(self):
         """Large grids are permitted -- the user is told what one will cost and

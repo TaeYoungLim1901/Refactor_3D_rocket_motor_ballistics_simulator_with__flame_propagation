@@ -1,8 +1,37 @@
 # rocket_sim.gui — editing rules
 
-PySide6 (NOT PyQt5). Five tabs: Parameters / 3D View / Graphs / Motor
-Statistics / Theory. Worker QThread owns the simulation; GUI never touches
-numpy/VTK state directly.
+PySide6 (NOT PyQt5). A File menu over five tabs: Parameters / 3D View / Graphs
+/ Motor Statistics / Theory. Worker QThread owns the simulation; GUI never
+touches numpy/VTK state directly.
+
+## Motor document (Step 5.1)
+- `document.MotorDocument` is the File menu's controller: it owns the current
+  `.rsim` path and an unsaved-changes flag, runs the dialogs, and drives the
+  ParamPanel through its adapters. It imports only QtWidgets (no viz), so it is
+  offscreen-testable; `main_window` only wires QActions to it and retitles.
+- `ParamPanel.to_motor_config()` / `apply_motor_config(config)` are the ONLY
+  place the diameter<->radius (x2) and igniter g<->kg (x1e3) boundaries are
+  crossed in BOTH directions. `to_motor_config` reuses `get_config()`, so a
+  save runs the same validation a run does and there is one shape->params
+  construction; `apply_motor_config` is its hand-written inverse (extend BOTH
+  when you add a grain field). A round trip must be exact to the widgets'
+  decimals -- `test_gui_document.py` asserts it shape by shape.
+- Two dirty flags, do not conflate: `ParamPanel._is_modified` asks whether the
+  next Start must reconfigure the solver (Start clears it); the document's own
+  `dirty` asks whether there are unsaved edits (save/load clears it). They are
+  fed by the same `config_changed` signal but cleared at different times.
+- `apply_motor_config` clamps to widget ranges and stores engine="3d"
+  regardless of the document's engine (this panel is the 3D solver's GUI). An
+  imported `.ric` therefore shows as a 3D motor even though `fileio/ric.py`
+  tagged it 0d_qs; the 0D engines get their own GUI path in Phase 5.2.
+- `RsimExtras.chamber_diameter/length` exist ONLY so the bore round-trips (the
+  engines read `vc_extra`, which the bore + grain determine but which cannot
+  reconstruct them). 0 means unset: `_apply_chamber` then hugs the grain and
+  folds any `vc_extra` into added length. Both are optional in `from_dict`, so
+  a pre-5.1 `.rsim` still loads.
+- `main_window` imports viz_panel -> VTK and CANNOT be imported offscreen; test
+  its menu natively without exec() (see the smoke pattern), and test the
+  document/adapters offscreen.
 
 The stats panel's ISP row is labelled **"Delivered ISP"** and divides total
 impulse by the LOADED propellant mass — so it is sensitive to how much of the

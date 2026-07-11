@@ -43,6 +43,7 @@ from rocket_sim.grain_shapes import (
     validate_star_params,
     validate_xcore_params,
 )
+from rocket_sim.motor import GrainSpec, MotorConfig, NozzleSpec, RsimExtras
 from rocket_sim.propellant import (
     BUILTIN_PROPELLANTS, DEFAULT_PROPELLANT_NAME, get_propellant)
 
@@ -76,6 +77,10 @@ class ParamPanel(QWidget):
     start_clicked = Signal()
     pause_clicked = Signal()
     reset_clicked = Signal()
+    # Any edit to a config widget. The document controller listens to this to
+    # track unsaved changes -- a concern separate from `_is_modified`, which
+    # only asks whether the next Start must reconfigure the solver.
+    config_changed = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -472,6 +477,7 @@ class ParamPanel(QWidget):
 
     def _mark_modified(self, *args):
         self._is_modified = True
+        self.config_changed.emit()
 
     def is_modified(self):
         return self._is_modified
@@ -682,3 +688,153 @@ class ParamPanel(QWidget):
             "div_angle_deg": self.div_half_angle.value(),
             "throat_length": self.throat_length.value() * MM,
         }
+
+    # -- Motor document adapters (Step 5.1) ------------------------------------
+    #
+    # `get_config()` produces the WORKER dict (params + At/epsilon + run knobs).
+    # A MotorConfig is the serializable DOCUMENT. to_motor_config builds one by
+    # reusing get_config -- so a save runs exactly the validation a run does,
+    # and there is a single source for the shape -> params construction -- then
+    # adds the fields the worker dict derives away (the throat/exit diameters
+    # behind At/epsilon, and the chamber bore behind vc_extra).
+
+    def to_motor_config(self):
+        """The current panel state as a MotorConfig, or None if it failed
+        validation (get_config already showed the dialog). engine is always
+        "3d": this panel drives the 3D solver."""
+        cfg = self.get_config()
+        if cfg is None:
+            return None
+        grain = GrainSpec.from_params(cfg["shape"], cfg["params"])
+        nozzle = NozzleSpec(
+            throat_diameter=self.throat_diameter.value() * MM,
+            exit_diameter=self.exit_diameter.value() * MM,
+            throat_length=cfg["throat_length"],
+            div_angle_deg=cfg["div_angle_deg"],
+            conv_angle_deg=self.conv_half_angle.value(),
+            efficiency=cfg["nozzle_eff"],
+        )
+        rsim = RsimExtras(
+            engine="3d",
+            cd=cfg["cd"], cstar_eff=cfg["cstar_eff"],
+            igniter_mass=cfg["igniter_mass"],
+            igniter_burn_time=cfg["igniter_burn_time"],
+            erosive_enabled=cfg["erosive_enabled"],
+            vc_extra=cfg["vc_extra"],
+            voxel_size=cfg["voxel_size"],
+            dt_macro=cfg["dt_macro"], max_time=cfg["max_time"],
+            ignition_mode=cfg["ignition_mode"],
+            ignition_height_pct=cfg["ignition_height_pct"],
+            chamber_diameter=self.chamber_inner_diameter.value() * MM,
+            chamber_length=self.chamber_length.value() * MM,
+        )
+        return MotorConfig(grains=[grain], nozzle=nozzle, rsim=rsim,
+                           propellant=cfg["propellant"])
+
+    def apply_motor_config(self, config):
+        """Set every widget from `config`. Returns a list of human-readable
+        warnings for what could not be shown exactly (extra grains, a non
+        built-in propellant); raises ValueError only when the grain itself
+        cannot be displayed (an end burner has no tab here). Setting the widgets
+        fires config_changed, so the caller resets its own dirty state after."""
+        warnings = []
+        if not config.grains:
+            raise ValueError("the document has no grains")
+        if len(config.grains) > 1:
+            warnings.append(
+                f"the document has {len(config.grains)} grains; the 3D view "
+                "shows only the first (multi-grain 3D is Phase 7)")
+        grain = config.grains[0]
+        index = self.shape_combo.findText(grain.type)
+        if index < 0:
+            raise ValueError(
+                f"the 3D GUI cannot display a {grain.type!r} grain")
+        self.shape_combo.setCurrentIndex(index)   # also switches shape_stack
+        params = grain.to_params()
+        self.outer_diameter.setValue(params.outer_radius * 2.0 / MM)
+        self.length.setValue(params.length / MM)
+        self._apply_grain_params(grain.type, params)
+
+        nozzle = config.nozzle
+        self.throat_diameter.setValue(nozzle.throat_diameter / MM)
+        self.exit_diameter.setValue(nozzle.exit_diameter / MM)
+        self.throat_length.setValue(nozzle.throat_length / MM)
+        self.div_half_angle.setValue(nozzle.div_angle_deg)
+        self.conv_half_angle.setValue(nozzle.conv_angle_deg)
+        self.nozzle_efficiency.setValue(nozzle.efficiency)
+
+        rsim = config.rsim
+        self.discharge_coeff.setValue(rsim.cd)
+        self.cstar_eff.setValue(rsim.cstar_eff)
+        self.igniter_mass.setValue(rsim.igniter_mass / 1.0e-3)   # kg -> g
+        self.igniter_burn_time.setValue(rsim.igniter_burn_time)
+        self.erosive_check.setChecked(rsim.erosive_enabled)
+        self.voxel_size.setValue(rsim.voxel_size / MM)
+        self.dt_macro.setValue(rsim.dt_macro)
+        self.max_time.setValue(rsim.max_time)
+        mode_index = self.ignition_mode_combo.findData(rsim.ignition_mode)
+        if mode_index >= 0:
+            self.ignition_mode_combo.setCurrentIndex(mode_index)
+        self.ignition_height_pct.setValue(rsim.ignition_height_pct)
+
+        if config.propellant.name in BUILTIN_PROPELLANTS:
+            self.propellant_combo.setCurrentText(config.propellant.name)
+        else:
+            warnings.append(
+                f"propellant {config.propellant.name!r} is not built in; the "
+                f"combo still shows {self.propellant_combo.currentText()!r} "
+                "(user propellants arrive in Phase 5.4)")
+
+        self._apply_chamber(config, params)
+        return warnings
+
+    def _apply_grain_params(self, shape, params):
+        """Set the per-shape widgets. Inverse of the if/elif in get_config;
+        every diameter widget is the matching radius doubled."""
+        if shape == "bates":
+            self.core_diameter.setValue(params.core_radius * 2.0 / MM)
+        elif shape == "star":
+            self.star_core_diameter.setValue(params.core_radius * 2.0 / MM)
+            self.star_point_diameter.setValue(params.point_radius * 2.0 / MM)
+            self.star_points.setValue(params.star_points)
+            self.star_fillet_radius.setValue(params.fillet_radius / MM)
+        elif shape == "finocyl":
+            self.fin_core_diameter.setValue(params.core_radius * 2.0 / MM)
+            self.fin_count.setValue(params.fin_count)
+            self.fin_width.setValue(params.fin_width / MM)
+            self.fin_length.setValue(params.fin_length / MM)
+        elif shape == "moon":
+            self.moon_core_diameter.setValue(params.core_radius * 2.0 / MM)
+            self.moon_core_offset.setValue(params.core_offset / MM)
+        elif shape == "xcore":
+            self.xcore_slot_width.setValue(params.slot_width / MM)
+            self.xcore_slot_length.setValue(params.slot_length / MM)
+        elif shape == "cgrain":
+            self.cgrain_slot_width.setValue(params.slot_width / MM)
+            self.cgrain_slot_offset.setValue(params.slot_offset / MM)
+        elif shape == "dgrain":
+            self.dgrain_slot_offset.setValue(params.slot_offset / MM)
+        elif shape == "rodtube":
+            self.rod_diameter.setValue(params.rod_radius * 2.0 / MM)
+            self.tube_bore_diameter.setValue(params.core_radius * 2.0 / MM)
+        elif shape == "conical":
+            self.conical_fwd_diameter.setValue(params.forward_core_radius * 2.0 / MM)
+            self.conical_aft_diameter.setValue(params.aft_core_radius * 2.0 / MM)
+        elif shape == "dxf":
+            self._dxf_polygon = params.polygon
+            self._dxf_path = None
+            self._update_dxf_status()
+
+    def _apply_chamber(self, config, params):
+        """Restore the chamber bore. A GUI-written document carries it directly;
+        a foreign .ric (chamber unset) hugs the grain, and any vc_extra it did
+        carry is absorbed as added length at the grain OD so vc_extra survives
+        the round trip."""
+        rsim = config.rsim
+        if rsim.chamber_diameter > 0.0 and rsim.chamber_length > 0.0:
+            self.chamber_inner_diameter.setValue(rsim.chamber_diameter / MM)
+            self.chamber_length.setValue(rsim.chamber_length / MM)
+            return
+        self.chamber_inner_diameter.setValue(params.outer_radius * 2.0 / MM)
+        extra_length = rsim.vc_extra / (math.pi * params.outer_radius**2)
+        self.chamber_length.setValue((params.length + extra_length) / MM)
