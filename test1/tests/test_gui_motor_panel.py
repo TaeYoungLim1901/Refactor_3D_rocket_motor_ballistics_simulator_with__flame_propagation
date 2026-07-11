@@ -228,6 +228,49 @@ def test_a_chamber_shorter_than_the_stack_is_refused(panel, monkeypatch):
     assert shown
 
 
+def test_every_shape_draws_a_cross_section_preview(app):
+    """The 2D preview (user request): what you selected or uploaded, before any
+    simulation. It must handle every shape, endburner included, without a
+    simulation run or a crash -- it feeds both the GrainForm live preview and
+    the panel's selected-grain sketch."""
+    from matplotlib.figure import Figure
+
+    from rocket_sim.gui.grain_forms import draw_grain_cross_section
+    ax = Figure().add_subplot(111)
+    for spec in _SPECS:
+        draw_grain_cross_section(ax, spec)
+        assert ax.get_xlim()[1] > 0.0              # scaled to the OD
+
+
+def test_the_panel_preview_tracks_the_selected_grain(panel):
+    panel._grains.append(GrainSpec.from_params("moon", grain_shapes.MoonGrainParams(
+        0.030, 0.010, 0.004, 0.080)))
+    panel._refresh_grain_list()
+    panel.grain_list.setCurrentRow(1)              # must not raise
+    panel.grain_list.setCurrentRow(0)
+
+
+def test_component_dialogs_wrap_the_panels_own_widgets(panel):
+    """The component forms moved into dialogs but their widgets ARE the panel
+    state -- the same objects the adapters read and _watch watches. If a dialog
+    ever gets private copies, edits stop reaching to_motor_config."""
+    dialog = panel._component_dialogs["Nozzle"]
+    assert panel.throat_diameter in dialog.findChildren(type(panel.throat_diameter))
+    panel.throat_diameter.setValue(7.0)
+    assert panel.to_motor_config().nozzle.throat_diameter == pytest.approx(7.0e-3)
+
+
+def test_component_summaries_follow_the_widgets(panel):
+    panel.throat_diameter.setValue(8.5)
+    texts = [panel.component_list.item(i).text()
+             for i in range(panel.component_list.count())]
+    assert any("8.50" in t for t in texts)
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_ode"))
+    texts = [panel.component_list.item(i).text()
+             for i in range(panel.component_list.count())]
+    assert any("0d_ode" in t for t in texts)
+
+
 def test_widgets_mark_the_panel_dirty(panel):
     """QCheckBox has no valueChanged and QComboBox needs currentIndexChanged --
     the _watch branches, pinned since a missed branch shipped once."""

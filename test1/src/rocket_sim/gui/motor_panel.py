@@ -1,16 +1,19 @@
 """Left-side motor editor of the single-window GUI (Step 5.2).
 
-Replaces the old single-grain ParamPanel. The motor is edited as a DOCUMENT:
-a grain list (the 0D engines simulate stacks; the 3D engine still takes one
-grain and `motor.validate()` says so at Start), the nozzle, the propellant,
-the chamber, and the run settings -- including, for the first time in the GUI,
-the ENGINE choice: the 3D level set, the 0D quasi-steady closure (openMotor's),
-or the 0D transient chamber ODE.
+One NARROW column, no horizontal scrolling (user gate feedback on the first
+5.2 layout: three side-by-side columns under a splitter buried the inputs).
+Everything is edited through the same list-and-dialog pattern:
 
-The document adapters keep the contract 5.1 established: `to_motor_config()`
-validates exactly what a run validates, `apply_motor_config()` is its inverse,
-and `config_changed` feeds both the document's dirty flag and the panel's own
-must-reconfigure flag. gui/document.py runs against this panel unchanged.
+  * the GRAIN list -- Add/Edit open a GrainDialog (by value, Cancel reverts),
+    with a live cross-section preview of the selected grain under the list;
+  * the COMPONENT list -- Nozzle / Propellant / Chamber / Ignition /
+    Simulation, one summary row each, double-click (or Edit) opens a
+    persistent ComponentDialog whose widgets ARE the panel's state, so edits
+    apply live and the 5.1 adapter/dirty contracts hold unchanged.
+
+The engine choice (3d / 0d_qs / 0d_ode) stays on the panel face: it gates
+which component fields mean anything, and it is the one thing a user flips
+between runs.
 
 All bore/OD widgets are diameters (mm), halved once at the config boundary.
 """
@@ -28,8 +31,9 @@ from PySide6.QtWidgets import (
 
 from rocket_sim import geometry
 from rocket_sim.grain_shapes import core_boundary_polylines
-from rocket_sim.gui.editor_dialogs import edit_grain
-from rocket_sim.gui.grain_forms import MM, grain_summary, spin
+from rocket_sim.gui.editor_dialogs import ComponentDialog, edit_grain
+from rocket_sim.gui.grain_forms import (
+    MM, draw_grain_cross_section, grain_summary, spin)
 from rocket_sim.motor import (
     GrainSpec, MotorConfig, NozzleSpec, RsimExtras, SimSettings, default_motor)
 from rocket_sim.propellant import (
@@ -40,6 +44,8 @@ ENGINE_CHOICES = (
     ("0D quasi-steady (openMotor)", "0d_qs"),
     ("0D transient ODE", "0d_ode"),
 )
+
+_COMPONENTS = ("Nozzle", "Propellant", "Chamber", "Ignition", "Simulation")
 
 
 class MotorPanel(QWidget):
@@ -52,13 +58,15 @@ class MotorPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        outer_layout = QHBoxLayout(self)
+        outer_layout = QVBoxLayout(self)
 
-        # -- grain list --------------------------------------------------------
+        # -- grain list + preview ----------------------------------------------
         grain_group = QGroupBox("Grains (forward to aft)")
         grain_layout = QVBoxLayout(grain_group)
         self.grain_list = QListWidget()
+        self.grain_list.setFixedHeight(96)
         self.grain_list.itemDoubleClicked.connect(lambda item: self._edit_grain())
+        self.grain_list.currentRowChanged.connect(self._redraw_grain_preview)
         grain_layout.addWidget(self.grain_list)
 
         buttons = QHBoxLayout()
@@ -80,9 +88,85 @@ class MotorPanel(QWidget):
         self.export_core_button.clicked.connect(self._export_core)
         grain_layout.addWidget(self.export_core_button)
 
-        # -- ignition (3D flame spread) + igniter charge ------------------------
-        ignition_group = QGroupBox("Ignition")
-        ignition_form = QFormLayout(ignition_group)
+        # Cross-section of the SELECTED grain: shape and DXF sanity at a
+        # glance, before any simulation is run (user request).
+        self._grain_preview_fig = Figure(figsize=(2.6, 2.6))
+        self.grain_preview_canvas = FigureCanvasQTAgg(self._grain_preview_fig)
+        self.grain_preview_canvas.setFixedHeight(230)
+        self._grain_preview_ax = self._grain_preview_fig.add_subplot(111)
+        grain_layout.addWidget(self.grain_preview_canvas)
+
+        # -- component forms (live in dialogs, not on the panel face) -----------
+        self._build_component_forms()
+
+        motor_group = QGroupBox("Motor")
+        motor_layout = QVBoxLayout(motor_group)
+        self.component_list = QListWidget()
+        self.component_list.addItems(_COMPONENTS)
+        self.component_list.setFixedHeight(112)
+        self.component_list.itemDoubleClicked.connect(
+            lambda item: self._edit_component())
+        motor_layout.addWidget(self.component_list)
+        self.edit_component_button = QPushButton("Edit...")
+        self.edit_component_button.clicked.connect(self._edit_component)
+        motor_layout.addWidget(self.edit_component_button)
+
+        # -- run ------------------------------------------------------------------
+        run_group = QGroupBox("Run")
+        run_form = QFormLayout(run_group)
+        self.engine_combo = QComboBox()
+        for label, key in ENGINE_CHOICES:
+            self.engine_combo.addItem(label, key)
+        self.engine_combo.setToolTip(
+            "3D level set: full burnback geometry, one grain.\n"
+            "0D quasi-steady: openMotor's closure, reproduced to round-off.\n"
+            "0D transient ODE: conserves chamber gas mass; sits 1.6-2.7% below "
+            "the quasi-steady plateau by design (docs/parity_report.md #5).")
+        run_form.addRow("Engine", self.engine_combo)
+        self.start_button = QPushButton("Start")
+        self.pause_button = QPushButton("Pause")
+        self.reset_button = QPushButton("Reset")
+        self.start_button.clicked.connect(self.start_clicked)
+        self.pause_button.clicked.connect(self.pause_clicked)
+        self.reset_button.clicked.connect(self.reset_clicked)
+        run_buttons = QHBoxLayout()
+        for b in (self.start_button, self.pause_button, self.reset_button):
+            run_buttons.addWidget(b)
+        run_form.addRow(run_buttons)
+        self.engine_combo.currentIndexChanged.connect(self._on_engine_changed)
+
+        outer_layout.addWidget(grain_group)
+        outer_layout.addWidget(motor_group)
+        outer_layout.addWidget(run_group)
+        outer_layout.addStretch(1)
+
+        # -- state ------------------------------------------------------------------
+        self._grains = [default_motor().grains[0]]
+        self._refresh_grain_list()
+
+        self._is_modified = False
+        self._watch(
+            self.ignition_mode_combo, self.ignition_height_pct,
+            self.igniter_mass, self.igniter_burn_time,
+            self.propellant_combo,
+            self.chamber_inner_diameter, self.chamber_length,
+            self.throat_diameter, self.exit_diameter, self.throat_length,
+            self.conv_half_angle, self.div_half_angle, self.nozzle_efficiency,
+            self.discharge_coeff, self.cstar_eff,
+            self.engine_combo, self.voxel_size, self.dt_macro, self.max_time,
+            self.timestep_0d, self.erosive_check,
+        )
+        self._update_grid_readout()
+        self._on_engine_changed()
+        self._refresh_component_summaries()
+
+    def _build_component_forms(self):
+        """The five component forms. Their widgets are the panel's state --
+        to_motor_config reads them, _watch watches them -- they just LIVE in
+        persistent dialogs instead of on the panel face."""
+        # Ignition (3D flame spread) + igniter charge
+        ignition_widget = QWidget()
+        ignition_form = QFormLayout(ignition_widget)
         self.ignition_mode_combo = QComboBox()
         self.ignition_mode_combo.addItem("Partial Ignition", "partial")
         self.ignition_mode_combo.addItem("All Surfaces (Full Core)", "full_core")
@@ -103,9 +187,9 @@ class MotorPanel(QWidget):
                 and self.ignition_mode_combo.itemData(index) == "partial")
         self.ignition_mode_combo.currentIndexChanged.connect(_on_ignition_mode_changed)
 
-        # -- propellant ---------------------------------------------------------
-        propellant_group = QGroupBox("Propellant")
-        propellant_form = QFormLayout(propellant_group)
+        # Propellant
+        propellant_widget = QWidget()
+        propellant_form = QFormLayout(propellant_widget)
         self.propellant_combo = QComboBox()
         self.propellant_combo.addItems(sorted(BUILTIN_PROPELLANTS))
         self.propellant_combo.setCurrentText(DEFAULT_PROPELLANT_NAME)
@@ -116,17 +200,17 @@ class MotorPanel(QWidget):
         self.propellant_combo.currentTextChanged.connect(self._update_propellant_summary)
         self._update_propellant_summary()
 
-        # -- chamber ------------------------------------------------------------
-        chamber_group = QGroupBox("Chamber")
-        chamber_form = QFormLayout(chamber_group)
+        # Chamber
+        chamber_widget = QWidget()
+        chamber_form = QFormLayout(chamber_widget)
         self.chamber_inner_diameter = spin(2.0, 500.0, 60.0)
         self.chamber_length = spin(1.0, 1000.0, 100.0)
         chamber_form.addRow("Inner diameter (mm)", self.chamber_inner_diameter)
         chamber_form.addRow("Length (mm)", self.chamber_length)
 
-        # -- nozzle -------------------------------------------------------------
-        nozzle_group = QGroupBox("Nozzle")
-        nozzle_form = QFormLayout(nozzle_group)
+        # Nozzle (+ the schematic meridional sketch)
+        nozzle_widget = QWidget()
+        nozzle_form = QFormLayout(nozzle_widget)
         self.throat_diameter = spin(1.0, 100.0, 6.18)
         self.exit_diameter = spin(1.0, 300.0, 15.14)
         self.throat_length = spin(0.0, 100.0, 0.0)
@@ -143,7 +227,6 @@ class MotorPanel(QWidget):
         nozzle_form.addRow("Nozzle efficiency", self.nozzle_efficiency)
         nozzle_form.addRow("Discharge coeff C_d", self.discharge_coeff)
         nozzle_form.addRow("c* efficiency", self.cstar_eff)
-
         self._nozzle_fig = Figure(figsize=(3.0, 1.6))
         self.nozzle_canvas = FigureCanvasQTAgg(self._nozzle_fig)
         self.nozzle_canvas.setFixedHeight(160)
@@ -151,20 +234,15 @@ class MotorPanel(QWidget):
         self._nozzle_ax.set_aspect("equal")
         self._nozzle_ax.set_axis_off()
         nozzle_form.addRow(self.nozzle_canvas)
+        for widget in (self.throat_diameter, self.exit_diameter, self.throat_length,
+                       self.conv_half_angle, self.div_half_angle,
+                       self.chamber_inner_diameter):
+            widget.valueChanged.connect(self._redraw_nozzle_profile)
+        self._redraw_nozzle_profile()
 
-        # -- simulation ---------------------------------------------------------
-        sim_group = QGroupBox("Simulation")
-        sim_form = QFormLayout(sim_group)
-        self.engine_combo = QComboBox()
-        for label, key in ENGINE_CHOICES:
-            self.engine_combo.addItem(label, key)
-        self.engine_combo.setToolTip(
-            "3D level set: full burnback geometry, one grain.\n"
-            "0D quasi-steady: openMotor's closure, reproduced to round-off.\n"
-            "0D transient ODE: conserves chamber gas mass; sits 1.6-2.7% below "
-            "the quasi-steady plateau by design (docs/parity_report.md #5).")
-        sim_form.addRow("Engine", self.engine_combo)
-
+        # Simulation
+        sim_widget = QWidget()
+        sim_form = QFormLayout(sim_widget)
         self.voxel_size = spin(0.2, 10.0, 1.0, decimals=2)
         self.voxel_size.setSuffix(" mm")
         self.grid_dims_label = QLabel("-")
@@ -183,62 +261,49 @@ class MotorPanel(QWidget):
         sim_form.addRow("Max time (s)", self.max_time)
         sim_form.addRow("0D timestep (s)", self.timestep_0d)
         sim_form.addRow(self.erosive_check)
-        self.engine_combo.currentIndexChanged.connect(self._on_engine_changed)
-
         for widget in (self.voxel_size, self.dt_macro, self.max_time):
             widget.valueChanged.connect(self._update_grid_readout)
 
-        for widget in (self.throat_diameter, self.exit_diameter, self.throat_length,
-                       self.conv_half_angle, self.div_half_angle,
-                       self.chamber_inner_diameter):
-            widget.valueChanged.connect(self._redraw_nozzle_profile)
-        self._redraw_nozzle_profile()
+        self._component_dialogs = {
+            "Nozzle": ComponentDialog("Nozzle", nozzle_widget, self),
+            "Propellant": ComponentDialog("Propellant", propellant_widget, self),
+            "Chamber": ComponentDialog("Chamber", chamber_widget, self),
+            "Ignition": ComponentDialog("Ignition", ignition_widget, self),
+            "Simulation": ComponentDialog("Simulation", sim_widget, self),
+        }
 
-        self.start_button = QPushButton("Start")
-        self.pause_button = QPushButton("Pause")
-        self.reset_button = QPushButton("Reset")
-        self.start_button.clicked.connect(self.start_clicked)
-        self.pause_button.clicked.connect(self.pause_clicked)
-        self.reset_button.clicked.connect(self.reset_clicked)
+    # -- component list -----------------------------------------------------------
 
-        # -- column assembly ----------------------------------------------------
-        col_left = QVBoxLayout()
-        col_left.addWidget(grain_group)
-        col_left.addWidget(ignition_group)
-        col_left.addStretch(1)
-        col_mid = QVBoxLayout()
-        col_mid.addWidget(propellant_group)
-        col_mid.addWidget(chamber_group)
-        col_mid.addWidget(sim_group)
-        col_mid.addWidget(self.start_button)
-        col_mid.addWidget(self.pause_button)
-        col_mid.addWidget(self.reset_button)
-        col_mid.addStretch(1)
-        col_right = QVBoxLayout()
-        col_right.addWidget(nozzle_group)
-        col_right.addStretch(1)
-        outer_layout.addLayout(col_left)
-        outer_layout.addLayout(col_mid)
-        outer_layout.addLayout(col_right)
+    def _edit_component(self):
+        row = self.component_list.currentRow()
+        if row < 0:
+            return
+        self._component_dialogs[_COMPONENTS[row]].exec()
+        self._refresh_component_summaries()
 
-        # -- state --------------------------------------------------------------
-        self._grains = [default_motor().grains[0]]
-        self._refresh_grain_list()
-
-        self._is_modified = False
-        self._watch(
-            self.ignition_mode_combo, self.ignition_height_pct,
-            self.igniter_mass, self.igniter_burn_time,
-            self.propellant_combo,
-            self.chamber_inner_diameter, self.chamber_length,
-            self.throat_diameter, self.exit_diameter, self.throat_length,
-            self.conv_half_angle, self.div_half_angle, self.nozzle_efficiency,
-            self.discharge_coeff, self.cstar_eff,
-            self.engine_combo, self.voxel_size, self.dt_macro, self.max_time,
-            self.timestep_0d, self.erosive_check,
-        )
-        self._update_grid_readout()
-        self._on_engine_changed()
+    def _refresh_component_summaries(self):
+        """One line of truth per component row, so the panel reads like a
+        drawing's title block without opening anything."""
+        engine = self.engine()
+        if engine == "3d":
+            sim = (f"Simulation — 3D · voxel {self.voxel_size.value():.2f} mm · "
+                   f"dt {self.dt_macro.value():.3f} s")
+        else:
+            sim = f"Simulation — {engine} · dt {self.timestep_0d.value():.3f} s"
+        igniter = (f"igniter {self.igniter_mass.value():.1f} g"
+                   if self.igniter_mass.value() > 0.0 else "no igniter")
+        summaries = {
+            "Nozzle": (f"Nozzle — Ø{self.throat_diameter.value():.2f} → "
+                       f"{self.exit_diameter.value():.2f} mm"),
+            "Propellant": f"Propellant — {self.propellant_combo.currentText()}",
+            "Chamber": (f"Chamber — Ø{self.chamber_inner_diameter.value():.0f} × "
+                        f"{self.chamber_length.value():.0f} mm"),
+            "Ignition": (f"Ignition — {self.ignition_mode_combo.currentData()}, "
+                         f"{igniter}"),
+            "Simulation": sim,
+        }
+        for i, name in enumerate(_COMPONENTS):
+            self.component_list.item(i).setText(summaries[name])
 
     # -- grain list operations --------------------------------------------------
 
@@ -257,6 +322,24 @@ class MotorPanel(QWidget):
         for b in (self.edit_grain_button, self.remove_grain_button,
                   self.up_button, self.down_button):
             b.setEnabled(has_selection)
+        self._redraw_grain_preview()
+
+    def _redraw_grain_preview(self, *args):
+        row = self.grain_list.currentRow()
+        ax = self._grain_preview_ax
+        if 0 <= row < len(self._grains):
+            try:
+                draw_grain_cross_section(ax, self._grains[row])
+            except ValueError as exc:
+                ax.clear()
+                ax.set_axis_off()
+                ax.text(0.5, 0.5, f"invalid geometry:\n{exc}", ha="center",
+                        va="center", fontsize=8, transform=ax.transAxes,
+                        color="tab:red")
+        else:
+            ax.clear()
+            ax.set_axis_off()
+        self.grain_preview_canvas.draw_idle()
 
     def _add_grain(self):
         grain = edit_grain(self)
@@ -349,6 +432,7 @@ class MotorPanel(QWidget):
         uses_igniter = engine in ("3d", "0d_ode")
         self.igniter_mass.setEnabled(uses_igniter)
         self.igniter_burn_time.setEnabled(uses_igniter)
+        self._refresh_component_summaries()
 
     # -- shared plumbing (propellant summary, dirty flag, grid readout, sketch) --
 
@@ -373,6 +457,7 @@ class MotorPanel(QWidget):
 
     def _mark_modified(self, *args):
         self._is_modified = True
+        self._refresh_component_summaries()
         self.config_changed.emit()
 
     def is_modified(self):
@@ -546,6 +631,7 @@ class MotorPanel(QWidget):
                 "(user propellants arrive in Phase 5.4)")
 
         self._apply_chamber(config)
+        self._refresh_component_summaries()
         # Loading a document counts as an edit for the run (Start must
         # reconfigure) but the DOCUMENT dirty flag is the controller's business
         # -- it clears its own flag after calling this.

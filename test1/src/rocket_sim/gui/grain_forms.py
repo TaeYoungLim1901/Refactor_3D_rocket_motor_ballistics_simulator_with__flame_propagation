@@ -15,6 +15,8 @@ at Start rather than by hiding shapes.
 import os
 
 import numpy as np
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.figure import Figure
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QLabel, QMessageBox,
@@ -33,6 +35,7 @@ from rocket_sim.grain_shapes import (
     RodTubeGrainParams,
     StarGrainParams,
     XCoreGrainParams,
+    core_boundary_polylines,
     load_dxf_core_polygon,
 )
 from rocket_sim.motor import GRAIN_TYPES, INHIBITED_ENDS, GrainSpec
@@ -51,6 +54,47 @@ def spin(lo, hi, default, decimals=2):
     box.setDecimals(decimals)
     box.setValue(default)
     return box
+
+
+def draw_grain_cross_section(ax, grain):
+    """The grain's initial cross-section on `ax`: propellant as a filled OD
+    disc, the port as a white cutout with its exact voxelized outline
+    (`core_boundary_polylines`, the same field the simulator seeds from -- so
+    what the preview shows IS what would burn, DXF uploads included).
+
+    Conical draws both its core circles (forward dashed, aft solid); an end
+    burner has no port and says so. Raises nothing: invalid mid-edit geometry
+    is caught by the caller, which draws the message instead.
+    """
+    ax.clear()
+    ax.set_axis_off()
+    ax.set_aspect("equal")
+    params = grain.to_params()
+    radius = params.outer_radius
+    theta = np.linspace(0.0, 2.0 * np.pi, 181)
+    ax.fill(radius * np.cos(theta), radius * np.sin(theta),
+            color="0.80", zorder=1)
+    ax.plot(radius * np.cos(theta), radius * np.sin(theta),
+            color="tab:blue", linewidth=1.3, zorder=4)
+
+    if grain.type == "endburner":
+        ax.text(0.0, 0.0, "end burner\n(solid: burns on the aft face)",
+                ha="center", va="center", fontsize=8)
+    else:
+        # ~150 cells across the diameter resolves star fillets and stays fast
+        # enough to redraw on every keystroke.
+        loops = core_boundary_polylines(grain.type, params, radius / 75.0)
+        styles = (["--", "-"] if grain.type == "conical"
+                  else ["-"] * len(loops))
+        for loop, style in zip(loops, styles):
+            if style == "-":
+                ax.fill(loop[:, 0], loop[:, 1], color="white", zorder=2)
+            ax.plot(loop[:, 0], loop[:, 1], color="tab:red",
+                    linewidth=1.1, linestyle=style, zorder=3)
+
+    limit = 1.08 * radius
+    ax.set_xlim(-limit, limit)
+    ax.set_ylim(-limit, limit)
 
 
 class GrainForm(QWidget):
@@ -184,6 +228,15 @@ class GrainForm(QWidget):
             "the 3D level set burns both ends and reports a warning instead.")
         form.addRow("Inhibited ends", self.inhibited_combo)
 
+        # Live cross-section preview: what you typed is what would burn --
+        # including whether a DXF upload actually landed where you think.
+        self._preview_fig = Figure(figsize=(2.6, 2.6))
+        self.preview_canvas = FigureCanvasQTAgg(self._preview_fig)
+        self.preview_canvas.setFixedHeight(240)
+        self._preview_ax = self._preview_fig.add_subplot(111)
+        layout.addWidget(self.preview_canvas)
+        self.changed.connect(self._redraw_preview)
+
         for combo in (self.shape_combo, self.inhibited_combo):
             combo.currentIndexChanged.connect(self._emit_changed)
         for widget in (self.star_points, self.fin_count,
@@ -197,6 +250,7 @@ class GrainForm(QWidget):
                        self.rod_diameter, self.tube_bore_diameter,
                        self.conical_fwd_diameter, self.conical_aft_diameter):
             widget.valueChanged.connect(self._emit_changed)
+        self._redraw_preview()      # the Add dialog opens with a live sketch
 
     def _emit_changed(self, *args):
         self.changed.emit()
@@ -204,6 +258,21 @@ class GrainForm(QWidget):
     def _on_shape_changed(self, index):
         # openMotor gives an end burner no inhibitedEnds, so neither do we.
         self.inhibited_combo.setEnabled(SHAPE_ORDER[index] != "endburner")
+
+    def _redraw_preview(self):
+        """Redraw on every edit. Mid-edit geometry is often momentarily invalid
+        (grain() validates); show the validator's own words instead of a stale
+        or crashing sketch."""
+        try:
+            draw_grain_cross_section(self._preview_ax, self.grain())
+        except ValueError as exc:
+            ax = self._preview_ax
+            ax.clear()
+            ax.set_axis_off()
+            ax.text(0.5, 0.5, f"invalid geometry:\n{exc}", ha="center",
+                    va="center", fontsize=8, wrap=True,
+                    transform=ax.transAxes, color="tab:red")
+        self.preview_canvas.draw_idle()
 
     # -- DXF ------------------------------------------------------------------
 

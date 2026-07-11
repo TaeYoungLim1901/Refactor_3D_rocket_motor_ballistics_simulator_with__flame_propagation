@@ -151,22 +151,26 @@ class MotorDocument(QObject):
     # -- shared helpers --------------------------------------------------------
 
     def _apply_loaded(self, config, path):
-        errors = [a for a in config.validate() if has_errors([a])]
-        if errors:
-            QMessageBox.warning(
-                self._parent, "Cannot open motor",
-                "The document is not valid:\n\n"
-                + "\n".join(str(a) for a in errors))
-            return False
+        """Load unconditionally, report problems as notes. This used to REFUSE
+        a document with validation errors -- which trapped the user's own file:
+        anything saved in an unrunnable state (say, two grains on the 3D
+        engine) could never be reopened to fix it. Validation gates RUNNING
+        (MainWindow checks at Start); a file the panel can display always
+        opens. Only a structurally unreadable document (a grain type no form
+        edits) still refuses, via apply_motor_config's ValueError."""
         try:
             warnings = self._panel.apply_motor_config(config)
         except ValueError as exc:
             QMessageBox.warning(self._parent, "Cannot open motor", str(exc))
             return False
         self._loaded(path)
-        if warnings:
+        problems = [str(a) for a in config.validate() if has_errors([a])]
+        notes = problems + warnings
+        if notes:
             QMessageBox.information(
-                self._parent, "Opened with notes", "\n".join(warnings))
+                self._parent, "Opened with notes",
+                ("This motor cannot run until fixed:\n\n" if problems else "")
+                + "\n".join(notes))
         return True
 
     def _write_rsim(self, path):

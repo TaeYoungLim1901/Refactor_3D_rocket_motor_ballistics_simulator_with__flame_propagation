@@ -1,8 +1,12 @@
 """Single-window GUI (Step 5.2): motor editor on the left, results on the right.
 
-Left: MotorPanel (grain list, ignition, propellant, chamber, nozzle, engine +
-run settings, Start/Pause/Reset) in a scroll area. Right: Results / Statistics /
-3D View / Theory tabs. A File menu (MotorDocument) sits over both.
+Left: MotorPanel, a FIXED-width single column -- the grain list with a live
+cross-section preview, the component list (Nozzle / Propellant / Chamber /
+Ignition / Simulation, each edited in its own dialog), and the engine + run
+buttons. Right: Results / Statistics / 3D View / Theory tabs. A File menu
+(MotorDocument) sits over both. Deliberately no splitter: the first 5.2 layout
+let the tab pane squeeze the editor until its inputs were buried (user gate
+feedback -- fixed layout beats adjustable here).
 
 Two run paths share one worker QThread:
 
@@ -26,7 +30,7 @@ import math
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
-    QCheckBox, QLabel, QMainWindow, QMessageBox, QScrollArea, QSplitter,
+    QCheckBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QScrollArea,
     QTabWidget, QVBoxLayout, QWidget)
 
 from rocket_sim import geometry
@@ -85,9 +89,16 @@ class MainWindow(QMainWindow):
         # Created lazily by _enable_viz; None means VTK has never started.
         self.viz_panel = None
 
+        # Fixed-width editor column, vertical scrolling only. Deliberately NOT
+        # a splitter: the first 5.2 layout let the tab pane squeeze the editor
+        # until its inputs were buried, and the user asked for less layout
+        # freedom, not more (gate feedback). The panel is a single narrow
+        # column now, so nothing needs to scroll sideways, ever.
         panel_scroll = QScrollArea()
         panel_scroll.setWidget(self.motor_panel)
         panel_scroll.setWidgetResizable(True)
+        panel_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        panel_scroll.setFixedWidth(430)
 
         # 3D View tab: placeholder until the checkbox first loads VTK.
         self._viz_tab = QWidget()
@@ -112,13 +123,12 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._viz_tab, "3D View")
         self.tabs.addTab(self.theory_panel, "Theory")
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.addWidget(panel_scroll)
-        splitter.addWidget(self.tabs)
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setSizes([650, 850])
-        self.setCentralWidget(splitter)
+        central = QWidget()
+        central_layout = QHBoxLayout(central)
+        central_layout.setContentsMargins(4, 4, 4, 4)
+        central_layout.addWidget(panel_scroll)
+        central_layout.addWidget(self.tabs, stretch=1)
+        self.setCentralWidget(central)
 
         self._thread = QThread()
         self._worker = SimWorker()

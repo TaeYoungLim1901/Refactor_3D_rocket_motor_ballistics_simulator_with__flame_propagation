@@ -274,6 +274,30 @@ def test_exporting_a_ric_reports_openmotor_caveats(wired, tmp_path):
     assert state["info"]
 
 
+def test_an_unrunnable_motor_still_opens_with_notes(wired, tmp_path):
+    """The user-gate bug: a document saved in an unrunnable state (here two
+    grains on the 3D engine -- saving does not run motor.validate) was REFUSED
+    on load, so the user's own file could never be reopened to fix it.
+    Validation gates Start, not Open."""
+    doc, panel, state = wired
+    panel._grains.append(default_motor().grains[0])
+    panel._refresh_grain_list()
+    panel.chamber_length.setValue(220.0)
+    assert panel.engine() == "3d"
+    state["save_path"] = str(tmp_path / "unrunnable.rsim")
+    assert doc.save()
+
+    fresh_panel = MotorPanel()
+    fresh = MotorDocument(fresh_panel, None)
+    state["open_path"] = state["save_path"]
+    assert fresh.open()                              # loads, does not refuse
+    assert len(fresh_panel.grains()) == 2
+    # ... and the problems arrived as a note naming the 3D one-grain limit.
+    assert state["info"]
+    note_text = " ".join(str(arg) for call in state["info"] for arg in call)
+    assert "one grain" in note_text
+
+
 def test_new_offers_to_save_and_can_be_cancelled(wired):
     doc, panel, state = wired
     panel.igniter_mass.setValue(7.0)

@@ -41,6 +41,17 @@ directly.
   showed only the first). Add/Edit go through `editor_dialogs.GrainDialog`
   wrapping `grain_forms.GrainForm`; validation runs on OK and an invalid
   geometry keeps the dialog open.
+- The COMPONENT forms (Nozzle/Propellant/Chamber/Ignition/Simulation) live in
+  persistent `ComponentDialog`s, but their widgets ARE the panel's state --
+  the same objects `to_motor_config` reads and `_watch` watches (a test pins
+  the sharing). Edits apply live; the dialog's only button is Close. Grain
+  dialogs are by-value with Cancel; component dialogs are by-reference
+  without. Do not "fix" either into the other.
+- `grain_forms.draw_grain_cross_section(ax, grain)` sketches the initial
+  cross-section from `core_boundary_polylines` -- the same field the
+  simulator seeds, so the preview IS what would burn (DXF checks included).
+  Used live in GrainForm (invalid mid-edit geometry draws the validator's
+  message instead) and for the selected grain under the panel's list.
 - `GrainForm.grain()/set_grain()` are hand-written inverses — extend BOTH when
   adding a grain field. Same for `MotorPanel.to_motor_config()/
   apply_motor_config()`. These are the ONLY places the diameter<->radius (x2)
@@ -106,9 +117,15 @@ grain the model lets burn, not just to c* and Cf.
   `make_grid_isotropic(..., warn_over_soft_limit=False)`.
 
 ## Layout decisions (user-driven; don't regress)
-- MotorPanel = three side-by-side columns (Grains+Ignition | Propellant+
-  Chamber+Sim+buttons | Nozzle+sketch), in a QScrollArea so an overflow
-  scrolls instead of clipping.
+- MotorPanel = ONE narrow fixed-width column (430 px scroll area, vertical
+  bar only): grain list + preview, component list + Edit, engine + run
+  buttons. NOT a splitter and NOT side-by-side columns — the first 5.2 layout
+  did both and the gate rejected it (inputs buried, horizontal scrolling).
+  The user explicitly asked for a fixed layout over an adjustable one.
+- The document controller must never REFUSE to open a loadable file: an
+  unrunnable motor (e.g. two grains on the 3D engine) opens with its
+  validation errors as notes. Refusing trapped the user's own save — the
+  gate bug. Running is what validation gates, at Start.
 - Plots: 2x2 (Pc, F / Ab, Kn), each axes `set_box_aspect(2/3)`. Kn needs
   `plot_panel.set_throat_area(At)` at configure time.
 - Nozzle sketch is SCHEMATIC by design: throat pinned center, drawn

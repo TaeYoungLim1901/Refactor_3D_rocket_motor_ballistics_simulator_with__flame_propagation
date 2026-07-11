@@ -1,14 +1,36 @@
-"""Modal editors for list-held objects (Step 5.2): today, one grain.
+"""Modal editors for the motor panel's lists (Step 5.2).
 
-The motor panel's grain LIST holds GrainSpecs; adding or editing one opens a
-GrainDialog wrapping a GrainForm. Validation runs on OK -- an invalid geometry
-keeps the dialog open with the message, matching how the old single-grain panel
-refused to configure.
+Two kinds, matching the two kinds of thing in the panel:
+
+  * `GrainDialog` edits ONE grain by value: the form is loaded from a
+    GrainSpec copy, validation runs on OK, and Cancel discards -- list entries
+    are values, so copy-in/copy-out is natural.
+  * `ComponentDialog` shows one of the PERSISTENT component forms (nozzle,
+    propellant, chamber, ignition, simulation). Those widgets ARE the panel's
+    state -- the same objects to_motor_config reads and the dirty tracking
+    watches -- so edits apply live and the only button is Close. That keeps
+    every 5.1 contract (widget attributes, _watch registration) intact while
+    the forms move off the panel face into dialogs.
 """
 
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QVBoxLayout
 
 from rocket_sim.gui.grain_forms import GrainForm
+
+
+class ComponentDialog(QDialog):
+    """A persistent dialog around one component form. Create once, `exec()` on
+    every Edit; the wrapped widget lives as long as the panel does."""
+
+    def __init__(self, title, widget, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        layout = QVBoxLayout(self)
+        layout.addWidget(widget)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        buttons.clicked.connect(lambda *_: self.accept())
+        layout.addWidget(buttons)
 
 
 class GrainDialog(QDialog):
