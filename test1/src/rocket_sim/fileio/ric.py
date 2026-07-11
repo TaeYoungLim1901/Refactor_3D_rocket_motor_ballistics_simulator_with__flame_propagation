@@ -296,6 +296,15 @@ def to_dict(config):
         AlertLevel.MESSAGE, AlertKind.VALUE,
         "engine choice, 3D grid settings, igniter, erosive flag, Cd and c* "
         "efficiency have no .ric field and are not exported"))
+    if config.propellant.psi != 0.0 or config.propellant.sigma_p != 0.0:
+        # The keys are written (openMotor's setProperties skips unknown keys,
+        # and OUR re-import restores them), but openMotor simulates without
+        # the corrections -- results will differ over there.
+        alerts.append(SimAlert(
+            AlertLevel.WARNING, AlertKind.VALUE,
+            "two-phase (psi/Cs) and sigma_p corrections have no openMotor "
+            "equivalent; openMotor will simulate this motor without them",
+            "propellant"))
     return doc, alerts
 
 

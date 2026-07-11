@@ -288,3 +288,17 @@ def test_widgets_mark_the_panel_dirty(panel):
     panel.clear_modified()
     panel.timestep_0d.setValue(0.02)
     assert panel.is_modified()
+
+
+def test_grain_temperature_round_trips_in_kelvin(panel):
+    """Step 6.2: the widget shows Celsius, the document stores Kelvin, and
+    the conversion happens exactly once in each adapter."""
+    panel.clear_modified()
+    panel.grain_temp_c.setValue(50.0)
+    assert panel.is_modified()                    # watched like any widget
+    config = panel.to_motor_config()
+    assert config.rsim.grain_temp == pytest.approx(323.15, rel=1e-12)
+
+    other = MotorPanel()
+    other.apply_motor_config(config)
+    assert other.grain_temp_c.value() == pytest.approx(50.0, rel=1e-9)

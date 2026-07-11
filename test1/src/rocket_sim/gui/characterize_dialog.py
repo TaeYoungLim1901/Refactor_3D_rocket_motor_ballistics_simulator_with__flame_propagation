@@ -341,7 +341,10 @@ class CharacterizeDialog(QDialog):
             density=self._propellant.density,
             tabs=(PropellantTab(
                 min_pressure=fit.p_min, max_pressure=fit.p_max,
-                a=fit.a, n=fit.n, k=source.k, t=source.t, m=source.m),))
+                a=fit.a, n=fit.n, k=source.k, t=source.t, m=source.m),),
+            # 6.2 physics fields travel with the source, like density does.
+            psi=self._propellant.psi, cs=self._propellant.cs,
+            sigma_p=self._propellant.sigma_p, t_ref=self._propellant.t_ref)
 
     def _write_to_library(self):
         try:

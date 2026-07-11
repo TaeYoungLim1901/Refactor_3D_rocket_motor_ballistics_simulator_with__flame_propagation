@@ -101,6 +101,24 @@ def test_the_worker_config_keys_are_the_pre_5_2_contract():
     assert cfg["epsilon"] == pytest.approx(config.nozzle.expansion_ratio)
 
 
+def test_worker_config_applies_the_twophase_transformation():
+    """Step 6.2: the 3D intake transforms the propellant (psi already applied,
+    mixture gamma in the tabs) and passes it through UNTOUCHED -- the same
+    object -- at the defaults."""
+    from rocket_sim.propellant import Propellant
+    config = default_motor()
+    base = config.propellant
+    config.propellant = Propellant(name=base.name, density=base.density,
+                                   tabs=base.tabs, psi=0.44, cs=2000.0)
+    cfg = worker_config_from_motor(config)
+    assert cfg["propellant"].psi == 0.0                    # already applied
+    assert cfg["propellant"].tabs[0].k < base.tabs[0].k    # mixture gamma'
+    assert cfg["propellant"].tabs[0].m > base.tabs[0].m    # M' = M/(1-psi)
+
+    untouched = default_motor()
+    assert worker_config_from_motor(untouched)["propellant"] is untouched.propellant
+
+
 def _pump_until(app, predicate, timeout=30.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

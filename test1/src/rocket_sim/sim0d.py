@@ -52,6 +52,7 @@ from dataclasses import dataclass, field
 
 from rocket_sim import ballistics, nozzle
 from rocket_sim.alerts import AlertKind, AlertLevel, SimAlert, has_errors
+from rocket_sim.ext.twophase import effective_propellant
 from rocket_sim.propellant import pressure_from_kn
 from rocket_sim.regression2d import regression_for
 
@@ -261,7 +262,11 @@ def run_0d(config):
         return Sim0DResult(alerts=alerts, success=False)
 
     settings, nozzle_spec = config.settings, config.nozzle
-    propellant = config.propellant
+    # Two-phase / grain-temperature corrections enter HERE, as a propellant
+    # transformation -- identity (the same object) at the psi=0/sigma_p=0
+    # defaults, so parity with the openMotor goldens is untouched by design.
+    propellant = effective_propellant(config.propellant,
+                                      config.rsim.grain_temp)
     density = propellant.density
     timestep = settings.timestep
     cstar_eff, discharge = config.rsim.cstar_eff, config.rsim.cd

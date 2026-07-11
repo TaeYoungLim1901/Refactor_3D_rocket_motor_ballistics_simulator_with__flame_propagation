@@ -200,6 +200,21 @@ def test_editing_the_selected_propellants_data_marks_the_panel_modified(
     assert not panel.is_modified()
 
 
+def test_the_editor_round_trips_the_twophase_fields(app):
+    """Step 6.2: psi/Cs/sigma_p/T_ref load into the new spins and come back
+    out of _build_propellant unchanged."""
+    from rocket_sim.gui.propellant_editor import PropellantEditor
+    from PySide6.QtCore import Qt
+    prop = Propellant(name="My KNSB", density=1777.0, tabs=_custom().tabs,
+                      psi=0.4, cs=1800.0, sigma_p=0.002, t_ref=294.0)
+    editor = PropellantEditor([prop])
+    matches = editor.listing.findItems("My KNSB", Qt.MatchFlag.MatchExactly)
+    editor.listing.setCurrentItem(matches[0])
+    assert editor.psi_spin.value() == pytest.approx(0.4)
+    assert editor.sigma_spin.value() == pytest.approx(0.002)
+    assert editor._build_propellant() == prop
+
+
 def test_the_panel_runs_with_a_user_propellant(app, tmp_path, monkeypatch):
     """End to end minus the worker: a user propellant lands in the combo and
     the motor config embeds ITS data, so the document is self-contained."""

@@ -161,7 +161,7 @@ class MotorPanel(QWidget):
         self._watch(
             self.ignition_mode_combo, self.ignition_height_pct,
             self.igniter_mass, self.igniter_burn_time,
-            self.propellant_combo,
+            self.propellant_combo, self.grain_temp_c,
             self.chamber_inner_diameter, self.chamber_length,
             self.throat_diameter, self.exit_diameter, self.throat_length,
             self.conv_half_angle, self.div_half_angle, self.nozzle_efficiency,
@@ -218,6 +218,15 @@ class MotorPanel(QWidget):
         self.edit_library_button = QPushButton("Edit library...")
         self.edit_library_button.clicked.connect(self.open_propellant_editor)
         propellant_form.addRow("Propellant", self.propellant_combo)
+        # Soak temperature for sigma_p (Step 6.2); stored in Kelvin on the
+        # document, rendered Celsius here. 20 C = the T_ref default -> no-op.
+        self.grain_temp_c = spin(-60.0, 70.0, 20.0, decimals=1)
+        self.grain_temp_c.setSuffix(" °C")
+        self.grain_temp_c.setToolTip(
+            "Grain soak temperature. Scales the burn rate by "
+            "exp(σp·(Tg − Tref)); no effect unless the propellant defines a "
+            "temperature sensitivity σp in the library.")
+        propellant_form.addRow("Grain temperature", self.grain_temp_c)
         propellant_form.addRow(self.edit_library_button)
         propellant_form.addRow(self.propellant_summary)
         self.propellant_combo.currentTextChanged.connect(self._update_propellant_summary)
@@ -653,6 +662,7 @@ class MotorPanel(QWidget):
             ignition_height_pct=self.ignition_height_pct.value(),
             chamber_diameter=chamber_d,
             chamber_length=chamber_l,
+            grain_temp=self.grain_temp_c.value() + 273.15,   # C -> K, once
         )
         return MotorConfig(
             grains=[GrainSpec(g.type, dict(g.properties), g.inhibited_ends)
@@ -698,6 +708,7 @@ class MotorPanel(QWidget):
         if mode_index >= 0:
             self.ignition_mode_combo.setCurrentIndex(mode_index)
         self.ignition_height_pct.setValue(rsim.ignition_height_pct)
+        self.grain_temp_c.setValue(rsim.grain_temp - 273.15)   # K -> C, once
 
         known = (config.propellant.name in BUILTIN_PROPELLANTS
                  or config.propellant.name in self._user_propellants)

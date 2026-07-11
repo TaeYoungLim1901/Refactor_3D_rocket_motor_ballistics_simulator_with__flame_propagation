@@ -194,6 +194,10 @@ class RsimExtras:
     # optional, so a pre-5.1 .rsim still loads (dataclass defaults fill in).
     chamber_diameter: float = 0.0            # m, inner bore
     chamber_length: float = 0.0              # m
+    # Grain soak temperature, K (Step 6.2): feeds sigma_p through
+    # ext/twophase at engine intake. The default equals Propellant.t_ref's
+    # default, so a pre-6.2 document loads as an exact no-op.
+    grain_temp: float = 293.15
 
     def validate(self):
         alerts = []
@@ -216,6 +220,9 @@ def propellant_to_dict(prop):
         "tabs": [{"minPressure": t.min_pressure, "maxPressure": t.max_pressure,
                   "a": t.a, "n": t.n, "k": t.k, "t": t.t, "m": t.m}
                  for t in prop.tabs],
+        # Step 6.2 physics; written always, optional on read (pre-6.2 files).
+        "psi": prop.psi, "cs": prop.cs,
+        "sigmaP": prop.sigma_p, "tRef": prop.t_ref,
     }
 
 
@@ -224,7 +231,9 @@ def propellant_from_dict(data):
         name=data["name"], density=data["density"],
         tabs=tuple(PropellantTab(d["minPressure"], d["maxPressure"], d["a"],
                                  d["n"], d["k"], d["t"], d["m"])
-                   for d in data["tabs"]))
+                   for d in data["tabs"]),
+        psi=data.get("psi", 0.0), cs=data.get("cs", 0.0),
+        sigma_p=data.get("sigmaP", 0.0), t_ref=data.get("tRef", 293.15))
 
 
 @dataclass

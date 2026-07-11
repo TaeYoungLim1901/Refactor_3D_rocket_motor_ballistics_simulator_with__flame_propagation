@@ -137,6 +137,21 @@ never touches numpy/VTK state directly.
 - Help > Theory... wraps TheoryPanel in a lazily created dialog; About holds
   the openMotor credit. The Theory TAB is gone — don't re-add it.
 
+## Two-phase & grain temperature (Step 6.2)
+- `Propellant` carries psi/cs/sigma_p/t_ref (defaults = exact no-ops);
+  `RsimExtras.grain_temp` (K) is the soak temperature. The corrections are a
+  PROPELLANT TRANSFORMATION (`ext/twophase.effective_propellant`) applied at
+  the two engine intakes only: `sim0d.run_0d` and `worker_config_from_motor`.
+  At the defaults it returns the SAME object -- bit-identity is structural,
+  which is why the golden suites pin it. Never apply it inside an engine
+  loop (the returned propellant has psi/sigma zeroed, so double application
+  is the identity, but the intake is the one sanctioned call site).
+- The grain-temperature widget shows CELSIUS and the document stores KELVIN;
+  the +-273.15 happens exactly once in each panel adapter.
+- psi belongs to GAS-phase (k, T0, M) tabs only. The built-ins are already
+  equilibrium mixture properties (that is what openMotor simulates) -- psi on
+  top of them double-counts the condensed phase. The editor tooltip says so.
+
 ## Test-data overlay & characterization (Step 6.1)
 - `ext/characterize.py` + `fileio/testdata.py` are Qt-free; NO engine imports
   them (adding/removing an extension can never move a golden — pinned by the

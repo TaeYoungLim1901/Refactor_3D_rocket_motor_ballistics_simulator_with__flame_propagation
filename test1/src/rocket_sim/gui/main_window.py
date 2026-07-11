@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from rocket_sim import geometry
 from rocket_sim.alerts import AlertLevel
+from rocket_sim.ext.twophase import effective_propellant
 from rocket_sim.fileio import csv_export, eng
 from rocket_sim.gui import units
 from rocket_sim.gui.characterize_dialog import (
@@ -115,7 +116,9 @@ def _series_from_channels(channels, throat_diameter):
 def worker_config_from_motor(config):
     """The 3D worker's configure dict, derived from a MotorConfig -- the single
     config path for both engines since 5.2. Keys are the pre-5.2 contract
-    (gui/CLAUDE.md: append, never rename)."""
+    (gui/CLAUDE.md: append, never rename). The propellant passes through the
+    two-phase/grain-temperature transformation here, the 3D engine's config
+    intake -- identity at the defaults (sim0d applies the same one itself)."""
     grain = config.grains[0]
     return {
         "shape": grain.type,
@@ -124,7 +127,8 @@ def worker_config_from_motor(config):
         "At": config.nozzle.throat_area,
         "epsilon": config.nozzle.expansion_ratio,
         "ignition_mode": config.rsim.ignition_mode,
-        "propellant": config.propellant,
+        "propellant": effective_propellant(config.propellant,
+                                           config.rsim.grain_temp),
         "erosive_enabled": config.rsim.erosive_enabled,
         "vc_extra": config.rsim.vc_extra,
         "cd": config.rsim.cd,

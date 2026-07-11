@@ -72,6 +72,38 @@ class PropellantEditor(QDialog):
         self.density_spin.setDecimals(4)
         self.density_spin.setSuffix(" kg/m³")
         form.addRow("Density", self.density_spin)
+        # Two-phase / temperature sensitivity (Step 6.2); defaults are no-ops.
+        self.psi_spin = QDoubleSpinBox()
+        self.psi_spin.setRange(0.0, 0.99)
+        self.psi_spin.setDecimals(3)
+        self.psi_spin.setSingleStep(0.01)
+        self.psi_spin.setToolTip(
+            "Condensed-phase mass fraction of the exhaust (K2CO3 for KN "
+            "propellants). ONLY for tabs whose k/T0/M are GAS-phase "
+            "properties: the built-in tabs are already equilibrium mixture "
+            "properties, so layering psi on them double-counts the solids.")
+        form.addRow("Condensed fraction ψ", self.psi_spin)
+        self.cs_spin = QDoubleSpinBox()
+        self.cs_spin.setRange(0.0, 10000.0)
+        self.cs_spin.setDecimals(1)
+        self.cs_spin.setSuffix(" J/(kg·K)")
+        form.addRow("Condensed-phase C_s", self.cs_spin)
+        self.sigma_spin = QDoubleSpinBox()
+        self.sigma_spin.setRange(0.0, 0.05)
+        self.sigma_spin.setDecimals(5)
+        self.sigma_spin.setSingleStep(0.001)
+        self.sigma_spin.setSuffix(" 1/K")
+        self.sigma_spin.setToolTip(
+            "Burn-rate temperature sensitivity σp: a' = a·exp(σp·(Tg − Tref)). "
+            "The grain temperature Tg is set on the motor's Propellant "
+            "component; 0 disables the effect.")
+        form.addRow("Temp. sensitivity σp", self.sigma_spin)
+        self.tref_spin = QDoubleSpinBox()
+        self.tref_spin.setRange(200.0, 350.0)
+        self.tref_spin.setDecimals(2)
+        self.tref_spin.setSuffix(" K")
+        self.tref_spin.setValue(293.15)
+        form.addRow("Reference temp. T_ref", self.tref_spin)
         right.addLayout(form)
 
         self.table = QTableWidget(0, len(_COLUMNS))
@@ -145,6 +177,8 @@ class PropellantEditor(QDialog):
         self._current = propellant.name
         self._load_fields(propellant)
         for widget in (self.name_edit, self.density_spin, self.table,
+                       self.psi_spin, self.cs_spin, self.sigma_spin,
+                       self.tref_spin,
                        self.add_tab_button, self.remove_tab_button,
                        self.save_button):
             widget.setEnabled(not builtin)
@@ -162,6 +196,10 @@ class PropellantEditor(QDialog):
     def _load_fields(self, propellant):
         self.name_edit.setText(propellant.name)
         self.density_spin.setValue(propellant.density)
+        self.psi_spin.setValue(propellant.psi)
+        self.cs_spin.setValue(propellant.cs)
+        self.sigma_spin.setValue(propellant.sigma_p)
+        self.tref_spin.setValue(propellant.t_ref)
         per = units.preferences.si_per_unit("pressure")
         self.table.blockSignals(True)
         self.table.setRowCount(len(propellant.tabs))
@@ -199,7 +237,10 @@ class PropellantEditor(QDialog):
         if name in BUILTIN_PROPELLANTS:
             raise ValueError(f"{name!r} is a built-in; pick another name")
         return Propellant(name=name, density=self.density_spin.value(),
-                          tabs=self._tabs_from_table())
+                          tabs=self._tabs_from_table(),
+                          psi=self.psi_spin.value(), cs=self.cs_spin.value(),
+                          sigma_p=self.sigma_spin.value(),
+                          t_ref=self.tref_spin.value())
 
     # -- actions --------------------------------------------------------------------
 
@@ -212,7 +253,9 @@ class PropellantEditor(QDialog):
         while name in self._user or name in BUILTIN_PROPELLANTS:
             name = f"{source.name} (copy {suffix})"
             suffix += 1
-        clone = Propellant(name=name, density=source.density, tabs=source.tabs)
+        clone = Propellant(name=name, density=source.density, tabs=source.tabs,
+                           psi=source.psi, cs=source.cs,
+                           sigma_p=source.sigma_p, t_ref=source.t_ref)
         self._user[name] = clone
         self._write_library()
         self._refresh_listing(select=name)

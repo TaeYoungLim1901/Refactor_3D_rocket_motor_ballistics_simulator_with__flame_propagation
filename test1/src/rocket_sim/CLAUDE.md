@@ -178,6 +178,21 @@ radial distance and stays bit-identical), and `regression2d.GrainRegressionMap`.
 `sdf_from_mask_2d` survives only for `core_boundary_polylines`, a display path.
 Never seed a level set from it.
 
+## Two-phase / grain-temperature corrections (Step 6.2)
+- `Propellant` grew psi (condensed mass fraction), cs (condensed-phase
+  specific heat), sigma_p and t_ref; `RsimExtras.grain_temp` (K) is the soak
+  temperature. All defaults are exact no-ops.
+- `ext/twophase.effective_propellant` transforms the TABS (gamma' mixture
+  heat-capacity ratio, M' = M/(1-psi), a' = a exp(sigma_p dT)); it is called
+  at exactly two places -- `sim0d.run_0d` and the GUI's
+  `worker_config_from_motor` -- and returns the SAME object at the defaults,
+  so golden bit-identity is structural. Do not add call sites inside engine
+  loops; do not "optimize" the identity short-circuit away.
+- psi is for GAS-phase (k, t, m) tabs. The built-ins are already equilibrium
+  MIXTURE properties (openMotor simulates the mixture; that is why its KNSB
+  M is 39.9 g/mol): psi on top of them double-counts the condensed phase.
+  Built-ins therefore keep psi = 0 -- that is data, not a missing feature.
+
 ## 0D engine (sim0d.py)
 - `run_0d(MotorConfig)` runs one of two engines, chosen by `rsim.engine`.
   `"0d_qs"` is openMotor's simulation loop, reimplemented from the transcript in

@@ -19,7 +19,18 @@ openMotor는 전샘플 기록). `.bsx`는 D6대로 드롭 가능 후속.
 애플리케이션 eventFilter로 라우팅(범위: 메인창+ComponentDialog; GrainDialog/추진제 편집기/export
 다이얼로그는 의도적 제외), Edit 메뉴 aboutToShow가 디바운스 flush. **5.5 게이트 통과.**
 
-**6.1 코딩 완료, GUI 확인 대기**: `fileio/testdata.py`(구분자 스니핑 테이블 로더 + burn_window 5% 규약),
+**6.1 게이트 통과** (오버레이·단일시험 특성화 사용자 확인; 다중시험은 선택 기능, 헤드리스 검증).
+**6.2 코딩 완료, GUI 확인 대기**: `ext/twophase.py` — 평형 2상 유동(γ′ 혼합 열용량비, R′=(1−ψ)R ⇔
+M′=M/(1−ψ), T₀·a/n 불변)과 σp(a′=a·e^{σp(Tg−Tref)})를 **추진제 탭 변환**으로 구현, 엔진 진입점 2곳
+(`sim0d.run_0d`, `worker_config_from_motor`)에서만 호출. ψ=0·factor=1이면 **같은 객체 반환** → 골든 13종
+비트 동일이 구조적(전체 스위트 확인). Propellant에 psi/cs/sigma_p/t_ref(기본 무효과, pre-6.2 파일 로드 OK),
+RsimExtras.grain_temp(K; GUI는 Propellant 컴포넌트에 °C 입력, 변환은 어댑터 한 곳씩). 편집기 4필드 추가.
+.ric export는 키를 쓰되(우리 재임포트 왕복) openMotor는 무시 → ψ/σp≠0이면 WARNING. Theory 6b절 추가.
+**⚠ 이중 계상 주의(문서화)**: 내장 탭은 이미 혼합물 물성(openMotor의 KNSB M=39.9가 그 증거) — ψ는
+가스상 (k,T₀,M) 탭 전용. 실측: 혼합 탭에 ψ=0.2/Cs=2000 → c* −9.57%(계획서 −5~−10% 밴드), ψ=0.44 →
+−23.4%(이중 계상의 크기). 기본 모터 0d_qs: ψ=0.44 → peak −43%/It −24.5%; σp=0.0032·±40K →
+peak +14.8%/−23.6%, It ±1.6% 이내(같은 질량 배출 — 올바른 서명). 테스트 463개.
+**6.1 상세 (완료 기록)**: `fileio/testdata.py`(구분자 스니핑 테이블 로더 + burn_window 5% 규약),
 `ext/characterize.py`(Saint-Robert log-log LSQ, 단일시험 압력적분 — 엔진의 `cd·pc·at/(η·c*)` 체인의 역연산,
 η_c* = (At∫Pc dt/m_p)/c*_ideal, 다중시험 r̄=W/t_b 점), Results 오버레이(점선; SI 저장 + 런마다 표시단위
 재발행, reset에도 생존 — "Clear overlay"만 제거), Edit→Characterize propellant... 다이얼로그(단일/다중
@@ -101,8 +112,8 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 5.3 | 채널 셀렉터 + 타임 슬라이더 (그레인 이미지는 게이트에서 컷) | M | USER | ✅ 확인됨 | |
 | 5.4 | 추진제 편집기 + 단위 환경설정 (SI/imperial) | M | USER | ✅ 확인됨 | |
 | 5.5 | Undo/Redo + Theory/About + CSV/ENG export (+.bsx 선택) | M | USER | ✅ 확인됨 | f8e0daa+97a458b |
-| 6.1 | 실측 오버레이 + a/n·c*eff 특성화 | M | USER | ✅ **← GUI 확인 대기** | |
-| 6.2 | two-phase 손실 + σp 온도 민감도 | M | USER | ⬜ | |
+| 6.1 | 실측 오버레이 + a/n·c*eff 특성화 | M | USER | ✅ 확인됨 | 9f19d23 |
+| 6.2 | two-phase 손실 + σp 온도 민감도 | M | USER | ✅ **← GUI 확인 대기** | |
 | 6.3 | 케이스/하드웨어 모듈 | M | USER | ⬜ | |
 | 6.4a | RocketCEA 스파이크 (타임박스) | S | headless | ⬜ | |
 | 6.4b | 테이블 기반 열화학 | M | USER | ⬜ | |

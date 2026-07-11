@@ -68,6 +68,13 @@ _CONTENT = [
     ("b", "erosive term is OFF by default: $\\alpha$, $\\beta$ are uncalibrated placeholders, and it"),
     ("b", "raises peak $P_c$ by 7% while shortening the burn by 13%. openMotor omits it."),
 
+    ("h", "6b. Optional Corrections (off unless set on the propellant)"),
+    ("e", "$\\gamma' = \\dfrac{(1-\\psi)C_p + \\psi C_s}{(1-\\psi)C_v + \\psi C_s}, \\qquad R' = (1-\\psi)R, \\qquad a' = a\\, e^{\\sigma_p (T_g - T_{ref})}$"),
+    ("b", "Equilibrium two-phase flow (Nakka): a condensed mass fraction $\\psi$ carries heat but no"),
+    ("b", "gas volume, lowering $c^*$/$C_f$/$I_{sp}$ through the tab chain. Only for GAS-phase"),
+    ("b", "$(\\gamma, T_0, M)$ tabs -- the built-ins are already mixture properties, so they keep $\\psi = 0$."),
+    ("b", "$\\sigma_p$ scales the burn rate with grain soak temperature $T_g$ (Propellant component)."),
+
     ("h", "7. Quasi-1-D Port Flow (only when erosive burning is enabled)"),
     ("b", "Per z-slice: burning perimeter $P_b(z)$ and port area $A(z)$ from $\\phi$; mass flux"),
     ("e", "$G(z) = \\dfrac{1}{A(z)} \\int_0^z \\rho_p\\, r\\, P_b\\, dz'$"),

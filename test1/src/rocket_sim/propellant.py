@@ -99,12 +99,27 @@ class Propellant:
     name: str
     density: float                      # kg/m^3
     tabs: tuple = field(default=())     # ordered by pressure
+    # Two-phase / temperature-sensitivity data (Step 6.2). All defaults are
+    # exact no-ops (ext/twophase.py returns the propellant object unchanged).
+    # psi and cs describe the exhaust ONLY when the tabs' (k, t, m) are
+    # gas-phase properties; the built-in tabs are already equilibrium MIXTURE
+    # properties (that is what openMotor simulates), so they keep psi = 0 --
+    # layering psi on mixture properties double-counts the condensed phase.
+    psi: float = 0.0                    # condensed-phase mass fraction
+    cs: float = 0.0                     # J/(kg K), condensed-phase spec. heat
+    sigma_p: float = 0.0                # 1/K, burn-rate temp. sensitivity
+    t_ref: float = 293.15               # K, reference grain temperature
 
     def __post_init__(self):
         if not self.tabs:
             raise ValueError(f"propellant {self.name!r} has no tabs")
         if self.density <= 0.0:
             raise ValueError(f"propellant {self.name!r} has non-positive density")
+        if not 0.0 <= self.psi < 1.0:
+            raise ValueError(f"propellant {self.name!r}: psi must be in [0, 1)")
+        if self.cs < 0.0 or self.t_ref <= 0.0:
+            raise ValueError(f"propellant {self.name!r}: cs must be >= 0 "
+                             "and t_ref > 0")
         object.__setattr__(self, "tabs", tuple(self.tabs))
 
     def get_tab(self, pressure):
