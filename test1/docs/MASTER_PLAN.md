@@ -4,12 +4,15 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: **Step 5.4 USER 게이트** → 통과 시 Step 5.5
+## ▶ 다음에 할 일: ① Start 재시작 회귀 수정 → ② Step 5.5
 
-**5.4 코딩 완료, GUI 확인 대기**: Edit 메뉴에 Preferences(단위: mm/in/m · MPa/psi/Pa · N/lbf ·
-g/kg/lb — 사용자 요청)와 Propellant library(내장 읽기전용 + 사용자 추진제 CRUD + r(P) 미리보기).
-확인 항목: Preferences에서 in/psi 선택 → 입력칸 즉시 in 표시(저장값 불변), 런 후 플롯/통계가
-psi/lbf, 추진제 복제→수정→저장→콤보 반영→런.
+**5.4 게이트 통과** (단위 전환·왕복·추진제 CRUD 사용자 확인).
+**① 버그(사용자 보고, 미재현)**: 런 종료 후 설정을 바꾸고 Start를 누르면 예전처럼 자동
+리셋+재시작되지 않는 듯함. 먼저 offscreen 테스트로 재현(3D 런 완주 → 위젯 수정 →
+start() → 재구성 여부 assert), 원인 규명 후 수정. 의심 지점: `_start_3d`의
+`is_modified()/_configured` 체인, 컴포넌트 다이얼로그 경유 편집의 dirty 전파,
+5.4의 LengthSpin/엔진 게이팅과의 상호작용. 0D는 `_start_0d`가 무조건 reset이라 3D 경로가 유력.
+**② Step 5.5**: Undo/Redo + Theory/About + CSV/ENG export (하단 상세 참조).
 
 **Phase 4 완료**, 5.1·5.2 게이트 통과(레이아웃 재작업 2회 — 단일 열 고정 + 폭 측정 기반 — 사용자 확인).
 **5.3 코딩 완료, GUI 확인 대기**: 서브플롯별 채널 콤보(2×2 유지; 0D는 per-grain 포함 11채널),
@@ -71,7 +74,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 5.1 | 문서 컨트롤러 + 메뉴바 + **.ric 실물 상호운용** | M | USER | ✅ 확인됨 | |
 | 5.2 | 단일 창 전환 + run_0d 워커 경로 + 그레인 리스트 | L | USER | ✅ **← GUI 확인 대기** | |
 | 5.3 | 채널 셀렉터 + 타임 슬라이더 (그레인 이미지는 게이트에서 컷) | M | USER | ✅ 확인됨 | |
-| 5.4 | 추진제 편집기 + 단위 환경설정 (SI/imperial) | M | USER | ✅ **← GUI 확인 대기** | |
+| 5.4 | 추진제 편집기 + 단위 환경설정 (SI/imperial) | M | USER | ✅ 확인됨 | |
 | 5.5 | Undo/Redo + Theory/About + CSV/ENG export (+.bsx 선택) | M | USER | ⬜ | |
 | 6.1 | 실측 오버레이 + a/n·c*eff 특성화 | M | USER | ⬜ | |
 | 6.2 | two-phase 손실 + σp 온도 민감도 | M | USER | ⬜ | |
