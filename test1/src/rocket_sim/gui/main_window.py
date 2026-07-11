@@ -29,17 +29,18 @@ what makes the GUI smoke tests possible (gui/CLAUDE.md).
 
 import math
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QMainWindow,
-    QMessageBox, QScrollArea, QTabWidget, QVBoxLayout, QWidget)
+    QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
+    QMainWindow, QMessageBox, QScrollArea, QTabWidget, QVBoxLayout, QWidget)
 
 from rocket_sim import geometry
 from rocket_sim.alerts import AlertLevel
 from rocket_sim.fileio import csv_export, eng
 from rocket_sim.gui import units
 from rocket_sim.gui.document import MotorDocument
+from rocket_sim.gui.editor_dialogs import ComponentDialog
 from rocket_sim.gui.export_dialogs import CsvExportDialog, EngExportDialog
 from rocket_sim.gui.motor_panel import MotorPanel
 from rocket_sim.gui.plot_panel import PlotPanel
@@ -250,6 +251,15 @@ class MainWindow(QMainWindow):
         self._update_undo_actions()
         self._update_title()
 
+        # The motor is edited inside MODAL component dialogs, where the Edit
+        # menu is unreachable and a focused spin box's line edit accepts the
+        # Ctrl+Z ShortcutOverride for its own one-keystroke TEXT undo -- which
+        # read as "undo only reverts the value I just typed" at the 5.5 gate.
+        # An application-level filter sees the key press before the line edit
+        # does; eventFilter() routes it to the undo stack, scoped to this
+        # window and its component dialogs.
+        QApplication.instance().installEventFilter(self)
+
     # -- menu / document ---------------------------------------------------------
 
     def _build_menu(self):
@@ -279,6 +289,9 @@ class MainWindow(QMainWindow):
         self.export_eng_action.setEnabled(False)
 
         edit_menu = self.menuBar().addMenu("&Edit")
+        # A just-made edit may still sit in the debounce window; capture it
+        # before the menu shows so Undo is never wrongly grayed out.
+        edit_menu.aboutToShow.connect(lambda: self.undo_stack.flush())
         self.undo_action = QAction("&Undo", self)
         self.undo_action.setShortcut(QKeySequence.Undo)
         self.undo_action.triggered.connect(self.undo_stack.undo)
@@ -316,6 +329,28 @@ class MainWindow(QMainWindow):
     def _update_undo_actions(self):
         self.undo_action.setEnabled(self.undo_stack.can_undo())
         self.redo_action.setEnabled(self.undo_stack.can_redo())
+
+    def eventFilter(self, obj, event):
+        """Application-wide Undo/Redo (see the install site in __init__).
+        In scope: this window and ITS component dialogs, whose widgets are
+        the live panel state, so an undo shows immediately in the open
+        dialog. Out of scope on purpose: grain/export/propellant-editor
+        dialogs (they edit copies or their own state -- their text fields
+        keep the local editing keys), and any other MainWindow's windows."""
+        if event.type() == QEvent.Type.KeyPress and isinstance(obj, QWidget):
+            window = obj.window()
+            in_scope = window is self or (
+                isinstance(window, ComponentDialog)
+                and window.parent() is not None
+                and window.parent().window() is self)
+            if in_scope:
+                if event.matches(QKeySequence.StandardKey.Undo):
+                    self.undo_stack.undo()
+                    return True
+                if event.matches(QKeySequence.StandardKey.Redo):
+                    self.undo_stack.redo()
+                    return True
+        return super().eventFilter(obj, event)
 
     # -- help ------------------------------------------------------------------
 
@@ -671,6 +706,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self._running = False
+        QApplication.instance().removeEventFilter(self)
         self._thread.quit()
         self._thread.wait()
         super().closeEvent(event)

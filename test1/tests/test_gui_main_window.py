@@ -16,6 +16,7 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMenu
 
 from rocket_sim.gui import main_window as window_module
@@ -178,6 +179,83 @@ def test_the_channel_combo_switches_the_plot(app, window):
     plot.combo.setCurrentText("Web left")
     app.processEvents()
     assert plot.ax.get_ylabel() == "web left [mm]"
+
+
+def test_ctrl_z_works_inside_a_component_dialog(app, window):
+    """The 5.5 gate bug: motor edits happen in MODAL component dialogs, where
+    the Edit menu is unreachable and the focused spin box's line edit accepts
+    the Ctrl+Z ShortcutOverride for its own one-keystroke TEXT undo -- so
+    'undo' appeared to revert only the value just typed. The application
+    event filter must route the key to the undo stack instead."""
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QKeyEvent
+    panel = window.motor_panel
+    before = panel.throat_diameter.value()
+    dialog = panel._component_dialogs["Nozzle"]
+    dialog.show()          # tests cannot run a modal exec() loop
+    panel.throat_diameter.setValue(9.0)
+    window.undo_stack.flush()
+
+    app.sendEvent(panel.throat_diameter, QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Z,
+        Qt.KeyboardModifier.ControlModifier))
+    assert panel.throat_diameter.value() == pytest.approx(before)
+
+    app.sendEvent(panel.throat_diameter, QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Y,
+        Qt.KeyboardModifier.ControlModifier))
+    assert panel.throat_diameter.value() == pytest.approx(9.0)
+    dialog.close()
+
+
+def test_ctrl_z_is_not_hijacked_in_by_value_dialogs(app, window):
+    """A GrainDialog edits a COPY; undoing the panel underneath it would
+    desync the open form. The filter must leave its keys alone."""
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QKeyEvent
+    from rocket_sim.gui.editor_dialogs import GrainDialog
+    panel = window.motor_panel
+    panel.throat_diameter.setValue(9.0)
+    window.undo_stack.flush()
+
+    dialog = GrainDialog(panel._grains[0], panel)
+    dialog.show()
+    app.sendEvent(dialog.form.shape_combo, QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Z,
+        Qt.KeyboardModifier.ControlModifier))
+    assert panel.throat_diameter.value() == pytest.approx(9.0)   # untouched
+    assert window.undo_stack.can_undo()                          # not consumed
+    dialog.close()
+
+
+def test_two_paced_edits_are_two_undo_steps_through_the_real_timer(app, window):
+    """No flush() shortcuts here: the debounce timer itself must capture each
+    paced edit as its own step, and the menu actions must walk them back."""
+    panel = window.motor_panel
+    t0 = panel.throat_diameter.value()
+    e0 = panel.exit_diameter.value()
+
+    panel.throat_diameter.setValue(9.0)
+    assert _pump_until(app, lambda: window.undo_action.isEnabled())
+    panel.exit_diameter.setValue(20.0)
+    assert _pump_until(app, lambda: len(window.undo_stack._stack) == 3)
+
+    window.undo_action.trigger()
+    assert panel.exit_diameter.value() == pytest.approx(e0)
+    assert panel.throat_diameter.value() == pytest.approx(9.0)
+    window.undo_action.trigger()
+    assert panel.throat_diameter.value() == pytest.approx(t0)
+    assert window.redo_action.isEnabled()
+
+
+def test_opening_the_edit_menu_captures_a_pending_edit(app, window):
+    """An edit younger than the debounce window must not gray out Undo when
+    the menu opens: aboutToShow flushes first."""
+    window.motor_panel.throat_diameter.setValue(9.0)
+    assert not window.undo_action.isEnabled()     # still inside the debounce
+    edit_menu = window.menuBar().findChildren(QMenu)[1]
+    edit_menu.aboutToShow.emit()
+    assert window.undo_action.isEnabled()
 
 
 def test_a_finished_0d_run_arms_the_result_exports(app, window, tmp_path):

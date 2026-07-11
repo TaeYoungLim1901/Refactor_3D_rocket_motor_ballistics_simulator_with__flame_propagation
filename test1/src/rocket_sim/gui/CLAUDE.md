@@ -113,6 +113,17 @@ never touches numpy/VTK state directly.
   them.
 - `to_motor_config(quiet=True)` returns None on invalid input WITHOUT the
   dialog; the default (quiet=False) contract is unchanged.
+- Ctrl+Z/Ctrl+Y are routed by an APPLICATION event filter
+  (`MainWindow.eventFilter`), not by the menu shortcuts alone: motor edits
+  happen in MODAL component dialogs, where the menu is unreachable and a
+  focused spin box's line edit accepts the Ctrl+Z ShortcutOverride for its
+  own one-keystroke TEXT undo (the 5.5 gate finding -- "undo only reverts
+  the value I just typed"). Scope: the main window + ITS ComponentDialogs
+  (live widgets, undo shows in the open dialog). Deliberately out of scope:
+  GrainDialog (edits a copy -- undoing the panel under it would desync the
+  form), propellant editor and export dialogs (own state; their text fields
+  keep local editing keys). Edit-menu aboutToShow flushes the debounce so
+  Undo is never wrongly grayed.
 - Result exports (File menu) arm on a FINISHED run and disarm on reset:
   `_last_channels` holds the SI channel table (0D: the sim0d payload; 3D:
   history re-keyed time/pressure/force/ab). `fileio/csv_export.py` writes SI
