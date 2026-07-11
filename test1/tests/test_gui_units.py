@@ -172,6 +172,34 @@ def test_a_builtin_name_cannot_be_shadowed(app):
         editor._build_propellant()
 
 
+def test_editing_the_selected_propellants_data_marks_the_panel_modified(
+        app, tmp_path, monkeypatch):
+    """The library editor can change a propellant's DATA without renaming it.
+    reload_user_propellants used to compare combo names only, so Start kept
+    the stale configuration (the dirty-flag leak behind the Start-after-run
+    regression's second path)."""
+    from rocket_sim.gui import motor_panel as panel_module
+    path = tmp_path / "propellants.yaml"
+    save_user_propellants([_custom()], path)
+    monkeypatch.setattr(panel_module, "load_user_propellants",
+                        lambda: load_user_propellants(path))
+
+    panel = panel_module.MotorPanel()
+    panel.propellant_combo.setCurrentText("My KNSB")
+    panel.clear_modified()
+
+    # same name, different density -- what an in-place library edit looks like
+    save_user_propellants(
+        [Propellant(name="My KNSB", density=1800.0, tabs=_custom().tabs)], path)
+    panel.reload_user_propellants()
+    assert panel.is_modified()
+
+    # a reload that changes nothing must NOT dirty the panel
+    panel.clear_modified()
+    panel.reload_user_propellants()
+    assert not panel.is_modified()
+
+
 def test_the_panel_runs_with_a_user_propellant(app, tmp_path, monkeypatch):
     """End to end minus the worker: a user propellant lands in the combo and
     the motor config embeds ITS data, so the document is self-contained."""

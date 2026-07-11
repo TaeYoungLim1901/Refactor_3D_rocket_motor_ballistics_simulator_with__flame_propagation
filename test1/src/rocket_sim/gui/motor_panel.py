@@ -479,6 +479,7 @@ class MotorPanel(QWidget):
         """Re-read the library and rebuild the combo, keeping the selection
         when it still exists (a deleted selection falls back to the default)."""
         selected = self.propellant_combo.currentText()
+        before = self.propellant_by_name(selected)
         try:
             self._user_propellants = {prop.name: prop
                                       for prop in load_user_propellants()}
@@ -493,7 +494,12 @@ class MotorPanel(QWidget):
             selected if selected in names else DEFAULT_PROPELLANT_NAME)
         self.propellant_combo.blockSignals(False)
         self._update_propellant_summary()
-        if self.propellant_combo.currentText() != selected:
+        # The next run reads the resolved propellant, so the config changed
+        # when the selection moved OR when the selected name now resolves to
+        # different DATA (the editor edited it in place -- comparing names
+        # alone missed that, and Start reused the stale configuration).
+        after = self.propellant_combo.currentText()
+        if after != selected or self.propellant_by_name(after) != before:
             self._mark_modified()
 
     # -- shared plumbing (propellant summary, dirty flag, grid readout, sketch) --

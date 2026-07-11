@@ -198,11 +198,16 @@ def test_engine_choice_survives_the_config_round_trip(panel):
 
 # -- motor panel: config assembly -------------------------------------------------
 
-def test_every_builtin_propellant_is_offered(panel):
-    offered = {panel.propellant_combo.itemText(i)
-               for i in range(panel.propellant_combo.count())}
+def test_every_builtin_propellant_is_offered(app, monkeypatch):
+    """Isolated from the REAL user library (this machine has one since the
+    5.4 gate): with no user entries the combo is exactly the built-ins."""
+    from rocket_sim.gui import motor_panel as panel_module
+    monkeypatch.setattr(panel_module, "load_user_propellants", lambda: [])
+    isolated = MotorPanel()
+    offered = {isolated.propellant_combo.itemText(i)
+               for i in range(isolated.propellant_combo.count())}
     assert offered == set(BUILTIN_PROPELLANTS)
-    assert panel.propellant_combo.currentText() == DEFAULT_PROPELLANT_NAME
+    assert isolated.propellant_combo.currentText() == DEFAULT_PROPELLANT_NAME
 
 
 def test_a_multi_grain_stack_reaches_the_config(panel):

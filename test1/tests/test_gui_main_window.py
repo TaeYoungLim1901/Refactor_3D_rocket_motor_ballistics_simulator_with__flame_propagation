@@ -196,6 +196,74 @@ def test_the_transient_engine_reads_lower_than_quasi_steady(app, window):
     assert 0.005 < drop < 0.05
 
 
+def _fast_3d_motor(panel):
+    """A tiny BATES on a coarse grid: a full 3D burn in a few seconds."""
+    from rocket_sim import grain_shapes
+    from rocket_sim.motor import GrainSpec
+    panel._grains = [GrainSpec.from_params("bates", grain_shapes.BatesGrainParams(
+        outer_radius=0.015, core_radius=0.006, length=0.030))]
+    panel._refresh_grain_list()
+    panel.chamber_inner_diameter.setValue(30.0)
+    panel.chamber_length.setValue(40.0)
+    panel.throat_diameter.setValue(4.0)
+    panel.exit_diameter.setValue(10.0)
+    panel.voxel_size.setValue(2.0)
+    panel.dt_macro.setValue(0.05)
+    panel.max_time.setValue(5.0)
+    assert panel.engine() == "3d"
+
+
+def _run_3d_to_completion(app, window):
+    window.start()
+    assert window._running
+    assert _pump_until(app, lambda: window._step_count > 1
+                       and not window._running, timeout=120.0), \
+        "the 3D run never finished"
+
+
+def test_start_after_a_finished_3d_run_starts_a_fresh_run(app, window):
+    """The post-5.4 regression: a finished run left _configured True, so a
+    Start with a clean dirty flag took the RESUME branch -- it stepped the
+    exhausted solver once and stopped, which read as a dead Start button.
+    The user hit it by changing only unit preferences (correctly not a config
+    edit) after a run. Start after a FINISHED run must reconfigure and rerun,
+    modified or not."""
+    panel = window.motor_panel
+    _fast_3d_motor(panel)
+    _run_3d_to_completion(app, window)
+    first_sim = window._worker.sim
+    first_samples = window.plot_panel.sample_count()
+    assert not panel.is_modified()     # Start cleared it; nothing was edited
+
+    window.start()                     # no edits of any kind in between
+    assert _pump_until(app, lambda: window._step_count > 1
+                       and not window._running, timeout=120.0)
+    assert window._worker.sim is not first_sim   # a fresh solver, not the spent one
+    assert window._history["t"][0] == 0.0
+    # deterministic solver: the rerun is a full run, not one stray sample
+    assert window.plot_panel.sample_count() == first_samples
+
+
+def test_start_after_pause_resumes_the_same_solver(app, window):
+    """The counterpart boundary: pause is NOT finished. An unmodified Start
+    after a pause must keep stepping the same solver, not reconfigure."""
+    panel = window.motor_panel
+    _fast_3d_motor(panel)
+    window.start()
+    assert _pump_until(app, lambda: window._step_count >= 3, timeout=120.0)
+    window.pause()
+    app.processEvents()
+    sim = window._worker.sim
+    resumed_from = window.plot_panel.sample_count()
+
+    window.start()                     # unmodified resume
+    assert _pump_until(app, lambda: window.plot_panel.sample_count()
+                       > resumed_from, timeout=120.0)
+    assert window._worker.sim is sim
+    window.pause()
+    app.processEvents()
+
+
 def test_a_three_d_run_with_two_grains_is_refused_with_a_message(window, monkeypatch):
     messages = []
     monkeypatch.setattr(window_module.QMessageBox, "warning",

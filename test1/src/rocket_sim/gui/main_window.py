@@ -505,6 +505,14 @@ class MainWindow(QMainWindow):
         )
         if finished:
             self._running = False
+            # The solver is spent: the next Start must reconfigure -- a fresh
+            # run -- even with a clean dirty flag. Leaving _configured True
+            # here sent Start down the resume branch, where it stepped the
+            # exhausted solver once and stopped; any legitimate edit that does
+            # NOT touch the dirty flag (unit preferences, a propellant-library
+            # data edit) then looked like a dead Start button. Pause is not
+            # finished, so pause/resume still skips the reconfigure.
+            self._configured = False
             if self.viz_panel is not None:
                 self.viz_panel.build_playback()
             meta = dict(self._stats_meta or {})

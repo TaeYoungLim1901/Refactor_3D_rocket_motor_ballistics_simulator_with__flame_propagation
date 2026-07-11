@@ -4,14 +4,17 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: ① Start 재시작 회귀 수정 → ② Step 5.5
+## ▶ 다음에 할 일: Step 5.5
 
 **5.4 게이트 통과** (단위 전환·왕복·추진제 CRUD 사용자 확인).
-**① 버그(사용자 보고, 미재현)**: 런 종료 후 설정을 바꾸고 Start를 누르면 예전처럼 자동
-리셋+재시작되지 않는 듯함. 먼저 offscreen 테스트로 재현(3D 런 완주 → 위젯 수정 →
-start() → 재구성 여부 assert), 원인 규명 후 수정. 의심 지점: `_start_3d`의
-`is_modified()/_configured` 체인, 컴포넌트 다이얼로그 경유 편집의 dirty 전파,
-5.4의 LengthSpin/엔진 게이팅과의 상호작용. 0D는 `_start_0d`가 무조건 reset이라 3D 경로가 유력.
+**Start 재시작 회귀 수정됨**: 원인은 완주한 3D 런이 `_configured=True`를 남겨 Start가
+재개 분기로 빠지는 것 — dirty를 찍지 않는 정당한 변경(단위 Preferences, 라이브러리에서
+동명 추진제 데이터 수정) 뒤에는 Start가 소진된 솔버를 1스텝 밟고 끝났다(재현: 33→34샘플,
+동일 sim, 축 라벨 단위 미갱신). 수정: ① `_on_step_done`의 finished 분기가 `_configured=False`
+— 완주 후 Start는 dirty와 무관하게 무조건 재구성+재시작(pause는 finished가 아니므로
+resume 유지). ② `reload_user_propellants`가 이름뿐 아니라 선택 추진제의 **데이터** 변경도
+`_mark_modified()`. 회귀 테스트 3종(완주 후 무편집 Start = 새 런 / pause 후 Start = 같은 솔버
+재개 / 동명 데이터 편집 = modified). 위젯 편집의 dirty 체인 자체는 온전했음(_watch 정상).
 **② Step 5.5**: Undo/Redo + Theory/About + CSV/ENG export (하단 상세 참조).
 
 **Phase 4 완료**, 5.1·5.2 게이트 통과(레이아웃 재작업 2회 — 단일 열 고정 + 폭 측정 기반 — 사용자 확인).
