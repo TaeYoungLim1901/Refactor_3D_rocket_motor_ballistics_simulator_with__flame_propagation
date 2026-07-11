@@ -1,101 +1,201 @@
-"""Bottom panel: live-updating Pc-t, F-t, and Ab-t Matplotlib plots.
+"""Results area (Step 5.3): four channel-selectable subplots + a time slider.
 
-The three curves share the same time axis and are appended to in lockstep
-(one append() per macro step), so the burn-area A_b(t) plot is explicitly
-synchronised with chamber pressure and thrust. That synchronisation is the
-point of the third plot: it lets the propellant's form function be read off
-directly against Pc/F -- a flat A_b(t) is a neutral grain, a rising one is
-progressive, a falling one is regressive -- and validated against the
-pressure/thrust it produces.
+The 2x2 arrangement survives from the first GUI, but each cell now owns its
+own canvas and a combo choosing WHICH channel it shows, because the 0D engines
+brought a channel table (per-grain mass/flux/regression/web, exit pressure,
+throat growth) where the 3D path has four series. The panel is deliberately
+dumb about physics: main_window prepares every series -- values, labels, one
+column per grain -- and this module only stores, selects and draws them.
+
+Two feeds, matching the two run styles:
+
+    set_data(time, series, defaults)    -- 0D: the whole burn at once
+    begin_run(series, defaults)         -- 3D: declare the channels, then
+    append_sample(t, {name: value})        append one sample per macro step
+
+The slider under the grid scrubs a cursor line across all four plots and emits
+`cursor_moved(index)`; main_window routes that to the grain-regression image
+(0D) and the 3D playback (nearest frame by time).
 """
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox, QGridLayout, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget)
 
-# m^2 -> cm^2 for display: burning areas for these small KNSB motors are on
-# the order of tens to a few hundred cm^2, which reads far more naturally
-# than the raw 1e-3..1e-2 m^2 figures.
-M2_TO_CM2 = 1.0e4
+
+class _PlotCell(QWidget):
+    """One subplot: a channel combo over its own canvas."""
+
+    def __init__(self, on_change, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
+        self.combo = QComboBox()
+        self.combo.currentIndexChanged.connect(lambda *_: on_change(self))
+        layout.addWidget(self.combo)
+
+        self._figure = Figure(figsize=(4.2, 2.8))
+        self.canvas = FigureCanvasQTAgg(self._figure)
+        self.ax = self._figure.add_subplot(111)
+        self.ax.set_box_aspect(2.0 / 3.0)
+        layout.addWidget(self.canvas, stretch=1)
+        self._cursor = None
+
+    def selected(self):
+        return self.combo.currentText()
+
+    def set_options(self, names, selected):
+        self.combo.blockSignals(True)
+        self.combo.clear()
+        self.combo.addItems(names)
+        if selected in names:
+            self.combo.setCurrentText(selected)
+        self.combo.blockSignals(False)
+
+    def redraw(self, time, series):
+        ax = self.ax
+        ax.clear()
+        ax.set_box_aspect(2.0 / 3.0)
+        ax.set_xlabel("t [s]")
+        self._cursor = None
+        entry = series.get(self.selected())
+        if entry is not None and time:
+            for column, name in zip(entry["columns"], entry["legend"]):
+                ax.plot(time[:len(column)], column,
+                        label=name, linewidth=1.2)
+            ax.set_ylabel(entry["label"])
+            if len(entry["columns"]) > 1:
+                ax.legend(fontsize=7, loc="best")
+            ax.relim()
+            ax.autoscale_view()
+        self._figure.tight_layout()
+        self.canvas.draw_idle()
+
+    def draw_cursor(self, t):
+        if self._cursor is not None:
+            self._cursor.remove()
+            self._cursor = None
+        if t is not None:
+            self._cursor = self.ax.axvline(t, color="0.4", linewidth=0.9,
+                                           linestyle="--")
+        self.canvas.draw_idle()
 
 
 class PlotPanel(QWidget):
+    cursor_moved = Signal(int)      # sample index under the slider
+
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        self.figure = Figure(figsize=(9, 6))
-        self.canvas = FigureCanvasQTAgg(self.figure)
-        layout.addWidget(self.canvas)
+        grid = QGridLayout()
+        grid.setSpacing(4)
+        self._cells = [_PlotCell(self._on_cell_changed) for _ in range(4)]
+        for i, cell in enumerate(self._cells):
+            grid.addWidget(cell, i // 2, i % 2)
+        layout.addLayout(grid, stretch=1)
 
-        # 2x2 layout (Pc, F / Ab, Kn) with each axes box held at a 3:2
-        # width:height ratio -- a full-tab 1x3 row made the plots tall and
-        # skinny once the panel moved into its own tab.
-        gs = self.figure.add_gridspec(2, 2)
-        self.ax_p = self.figure.add_subplot(gs[0, 0])
-        self.ax_f = self.figure.add_subplot(gs[0, 1])
-        self.ax_ab = self.figure.add_subplot(gs[1, 0])
-        self.ax_kn = self.figure.add_subplot(gs[1, 1])
-        for ax in (self.ax_p, self.ax_f, self.ax_ab, self.ax_kn):
-            ax.set_box_aspect(2.0 / 3.0)
-        self.ax_p.set_title("Chamber pressure")
-        self.ax_p.set_xlabel("t [s]")
-        self.ax_p.set_ylabel("Pc [MPa]")
-        self.ax_f.set_title("Thrust")
-        self.ax_f.set_xlabel("t [s]")
-        self.ax_f.set_ylabel("F [N]")
-        self.ax_ab.set_title("Burn area")
-        self.ax_ab.set_xlabel("t [s]")
-        self.ax_ab.set_ylabel("Ab [cm^2]")
-        self.ax_kn.set_title("Kn (Ab / At)")
-        self.ax_kn.set_xlabel("t [s]")
-        self.ax_kn.set_ylabel("Kn [-]")
-        self.figure.tight_layout()
+        slider_row = QHBoxLayout()
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(0, 0)
+        self.slider.setEnabled(False)
+        self.time_label = QLabel("-")
+        self.time_label.setMinimumWidth(110)
+        slider_row.addWidget(QLabel("Time"))
+        slider_row.addWidget(self.slider, stretch=1)
+        slider_row.addWidget(self.time_label)
+        layout.addLayout(slider_row)
+        self.slider.valueChanged.connect(self._on_slider)
 
-        (self.line_p,) = self.ax_p.plot([], [])
-        (self.line_f,) = self.ax_f.plot([], [])
-        (self.line_ab,) = self.ax_ab.plot([], [], color="tab:green")
-        (self.line_kn,) = self.ax_kn.plot([], [], color="tab:red")
+        self._time = []
+        self._series = {}
 
-        self.t_data = []
-        self.pc_data = []
-        self.f_data = []
-        self.ab_data = []
-        self.kn_data = []
-        # Throat area for the Kn = Ab/At trace; set by MainWindow at
-        # configure time so append() keeps its 4-argument contract.
-        self._at = None
-
-    def set_throat_area(self, at_m2):
-        self._at = at_m2
+    # -- data feeds -------------------------------------------------------------
 
     def reset(self):
-        self.t_data.clear()
-        self.pc_data.clear()
-        self.f_data.clear()
-        self.ab_data.clear()
-        self.kn_data.clear()
-        self.line_p.set_data([], [])
-        self.line_f.set_data([], [])
-        self.line_ab.set_data([], [])
-        self.line_kn.set_data([], [])
-        self.canvas.draw_idle()
+        self._time = []
+        self._series = {}
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, 0)
+        self.slider.setEnabled(False)
+        self.slider.blockSignals(False)
+        self.time_label.setText("-")
+        for cell in self._cells:
+            cell.set_options([], "")
+            cell.redraw([], {})
 
-    def append(self, t, pc_pa, thrust_n, ab_m2):
-        self.t_data.append(t)
-        self.pc_data.append(pc_pa / 1.0e6)
-        self.f_data.append(thrust_n)
-        self.ab_data.append(ab_m2 * M2_TO_CM2)
-        self.kn_data.append(ab_m2 / self._at if self._at else 0.0)
+    def set_data(self, time, series, defaults):
+        """The whole run at once (the 0D path). `series` maps a display name to
+        {"label": axis label, "columns": [[...], ...], "legend": [...]};
+        `defaults` are the four initial combo selections."""
+        self._time = list(time)
+        self._series = series
+        names = list(series)
+        for cell, default in zip(self._cells, defaults):
+            cell.set_options(names, default)
+            cell.redraw(self._time, self._series)
+        self._arm_slider()
 
-        self.line_p.set_data(self.t_data, self.pc_data)
-        self.line_f.set_data(self.t_data, self.f_data)
-        self.line_ab.set_data(self.t_data, self.ab_data)
-        self.line_kn.set_data(self.t_data, self.kn_data)
+    def begin_run(self, series, defaults):
+        """Declare the channels of a stepped (3D) run; samples arrive through
+        append_sample. Columns in `series` start empty."""
+        self._time = []
+        self._series = series
+        names = list(series)
+        for cell, default in zip(self._cells, defaults):
+            cell.set_options(names, default)
+            cell.redraw(self._time, self._series)
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, 0)
+        self.slider.setEnabled(False)
+        self.slider.blockSignals(False)
 
-        for ax in (self.ax_p, self.ax_f, self.ax_ab, self.ax_kn):
-            ax.relim()
-            ax.autoscale_view()
+    def append_sample(self, t, values):
+        """One live sample: values maps series name -> scalar (single-column
+        series only; the 3D path has no per-grain channels)."""
+        self._time.append(t)
+        for name, value in values.items():
+            self._series[name]["columns"][0].append(value)
+        for cell in self._cells:
+            cell.redraw(self._time, self._series)
+        self._arm_slider()
 
-        self.canvas.draw_idle()
+    def _arm_slider(self):
+        last = len(self._time) - 1
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, max(0, last))
+        self.slider.setValue(max(0, last))
+        self.slider.setEnabled(last > 0)
+        self.slider.blockSignals(False)
+        if self._time:
+            self.time_label.setText(f"t = {self._time[-1]:.3f} s")
+
+    # -- introspection (tests, main_window) --------------------------------------
+
+    def sample_count(self):
+        return len(self._time)
+
+    def series(self, name):
+        return self._series[name]["columns"]
+
+    def time_at(self, index):
+        return self._time[index]
+
+    # -- selection / cursor -------------------------------------------------------
+
+    def _on_cell_changed(self, cell):
+        cell.redraw(self._time, self._series)
+
+    def _on_slider(self, index):
+        if not self._time:
+            return
+        index = max(0, min(index, len(self._time) - 1))
+        t = self._time[index]
+        self.time_label.setText(f"t = {t:.3f} s  [{index + 1}/{len(self._time)}]")
+        for cell in self._cells:
+            cell.draw_cursor(t)
+        self.cursor_moved.emit(index)

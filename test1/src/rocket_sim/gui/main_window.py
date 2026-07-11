@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 from rocket_sim import geometry
 from rocket_sim.alerts import AlertLevel
 from rocket_sim.gui.document import MotorDocument
+from rocket_sim.gui.grain_image_panel import GrainImagePanel
 from rocket_sim.gui.motor_panel import MotorPanel
 from rocket_sim.gui.plot_panel import PlotPanel
 from rocket_sim.gui.sim_worker import SimWorker
@@ -43,6 +44,48 @@ from rocket_sim.gui.stats_panel import StatsPanel
 from rocket_sim.gui.theory_panel import TheoryPanel
 
 STEP_RE_ARM_DELAY_MS = 10
+
+# The four live channels of a 3D run and the results grid's default combos.
+_3D_SERIES = ("Pressure [MPa]", "Thrust [N]", "Burn area [cm²]", "Kn [-]")
+
+
+def _single(label, values=()):
+    return {"label": label, "columns": [list(values)], "legend": [None]}
+
+
+def _per_grain(label, samples, scale=1.0):
+    """A per-grain channel (list of per-sample lists) as one column per grain."""
+    grains = len(samples[0])
+    return {
+        "label": label,
+        "columns": [[row[g] * scale for row in samples] for g in range(grains)],
+        "legend": [f"grain {g + 1}" for g in range(grains)],
+    }
+
+
+def _series_from_channels(channels, throat_diameter):
+    """The 0D channel table as display series: SI in, display units out. The
+    burn area is reconstructed from Kn against the throat Kn was measured with
+    (eroded by the previous step's dThroat), exact at zero erosion."""
+    ab_cm2 = [kn * math.pi / 4.0 * (throat_diameter + dth) ** 2 * 1e4
+              for kn, dth in zip(channels["kn"], channels["dThroat"])]
+    return {
+        "Pressure [MPa]": _single("Pc [MPa]",
+                                  [p / 1e6 for p in channels["pressure"]]),
+        "Thrust [N]": _single("F [N]", channels["force"]),
+        "Burn area [cm²]": _single("Ab [cm²]", ab_cm2),
+        "Kn [-]": _single("Kn [-]", channels["kn"]),
+        "Exit pressure [MPa]": _single("Pe [MPa]",
+                                       [p / 1e6 for p in channels["exitPressure"]]),
+        "Throat growth [mm]": _single("ΔD throat [mm]",
+                                      [d * 1e3 for d in channels["dThroat"]]),
+        "Grain mass [g]": _per_grain("mass [g]", channels["mass"], 1e3),
+        "Mass flow [kg/s]": _per_grain("ṁ [kg/s]", channels["massFlow"]),
+        "Mass flux [kg/(m²·s)]": _per_grain("G [kg/(m²·s)]", channels["massFlux"]),
+        "Regression [mm]": _per_grain("web burned [mm]",
+                                      channels["regression"], 1e3),
+        "Web left [mm]": _per_grain("web left [mm]", channels["web"], 1e3),
+    }
 
 
 def worker_config_from_motor(config):
@@ -122,8 +165,19 @@ class MainWindow(QMainWindow):
         viz_layout.addStretch(1)
         self.viz_enable_check.toggled.connect(self._on_viz_toggled)
 
+        # Results tab: the 2x2 selectable plots with the grain-regression
+        # image beside them, both driven by the plot panel's time slider.
+        self.grain_image_panel = GrainImagePanel()
+        self.grain_image_panel.setFixedWidth(300)
+        results_tab = QWidget()
+        results_layout = QHBoxLayout(results_tab)
+        results_layout.setContentsMargins(0, 0, 0, 0)
+        results_layout.addWidget(self.plot_panel, stretch=1)
+        results_layout.addWidget(self.grain_image_panel)
+        self.plot_panel.cursor_moved.connect(self._on_cursor_moved)
+
         self.tabs = QTabWidget()
-        self.tabs.addTab(self.plot_panel, "Results")
+        self.tabs.addTab(results_tab, "Results")
         self.tabs.addTab(self.stats_panel, "Statistics")
         self.tabs.addTab(self._viz_tab, "3D View")
         self.tabs.addTab(self.theory_panel, "Theory")
@@ -159,6 +213,8 @@ class MainWindow(QMainWindow):
         self._history = {"t": [], "pc": [], "thrust": [], "ab": []}
         self._g_peak = 0.0
         self._stats_meta = None
+        self._run_engine = None      # engine of the run the results belong to
+        self._grain_names = []
 
         self.document = MotorDocument(self.motor_panel, self)
         self.document.changed.connect(self._update_title)
@@ -263,7 +319,9 @@ class MainWindow(QMainWindow):
             return
         self.reset()
         self.motor_panel.start_button.setEnabled(False)
-        self.plot_panel.set_throat_area(config.nozzle.throat_area)
+        self._run_engine = config.rsim.engine
+        self._grain_names = [f"{i + 1}. {g.type}"
+                             for i, g in enumerate(config.grains)]
         envelope = sum(
             math.pi * g.to_params().outer_radius**2 * g.to_params().length
             for g in config.grains)
@@ -284,31 +342,39 @@ class MainWindow(QMainWindow):
             return
 
         channels = payload["channels"]
-        at = self._stats_meta["at"] if self._stats_meta else None
+        at = self._stats_meta["at"] if self._stats_meta else 0.0
         throat_diameter = math.sqrt(4.0 * at / math.pi) if at else 0.0
-        history = {"t": [], "pc": [], "thrust": [], "ab": []}
-        for i, t in enumerate(channels["time"]):
-            # Ab back from Kn against the throat Kn was measured with (eroded
-            # by the previous step's dThroat, sim0d.py) -- zero erosion is the
-            # default and makes this exact.
-            eroded = math.pi / 4.0 * (throat_diameter + channels["dThroat"][i]) ** 2
-            ab = channels["kn"][i] * eroded
-            self.plot_panel.append(t, channels["pressure"][i],
-                                   channels["force"][i], ab)
-            history["t"].append(t)
-            history["pc"].append(channels["pressure"][i])
-            history["thrust"].append(channels["force"][i])
-            history["ab"].append(ab)
-        self._history = history
+        series = _series_from_channels(channels, throat_diameter)
+        self.plot_panel.set_data(channels["time"], series, _3D_SERIES)
+
+        # The stats panel keeps its SI history contract.
+        ab_column = [v * 1e-4 for v in series["Burn area [cm²]"]["columns"][0]]
+        self._history = {
+            "t": list(channels["time"]),
+            "pc": list(channels["pressure"]),
+            "thrust": list(channels["force"]),
+            "ab": ab_column,
+        }
+
+        self.grain_image_panel.set_motor(
+            payload["grain_maps"], self._grain_names, channels["regression"])
 
         meta = dict(self._stats_meta or {})
         meta["port_area0"] = payload.get("port_area0")
         meta["g_peak"] = payload.get("peak_mass_flux", 0.0)
         self.stats_panel.update_stats(
-            history, m_prop=payload.get("propellant_mass"), meta=meta)
+            self._history, m_prop=payload.get("propellant_mass"), meta=meta)
         if payload["alerts"]:
             QMessageBox.information(
                 self, "Simulation notes", "\n".join(payload["alerts"]))
+
+    def _on_cursor_moved(self, index):
+        """The results slider: move the grain image's front contour (0D) and
+        park the 3D playback on the nearest frame (3D, once built)."""
+        self.grain_image_panel.set_sample(index)
+        if (self._run_engine == "3d" and self.viz_panel is not None
+                and index < len(self._history["t"])):
+            self.viz_panel.show_time(self._history["t"][index])
 
     def _start_3d(self):
         if self.motor_panel.is_modified() or not self._configured:
@@ -339,9 +405,13 @@ class MainWindow(QMainWindow):
         )
         if self.viz_panel is not None:
             self.viz_panel.set_grid(grid, outer_radius=cfg["params"].outer_radius)
-        self.plot_panel.reset()
-        self.plot_panel.set_throat_area(cfg["At"])
+        self.plot_panel.begin_run(
+            {name: _single(label) for name, label in zip(
+                _3D_SERIES, ("Pc [MPa]", "F [N]", "Ab [cm²]", "Kn [-]"))},
+            _3D_SERIES)
+        self.grain_image_panel.clear()
         self.stats_panel.clear()
+        self._run_engine = "3d"
         self._max_time = cfg["max_time"]
         self._cached_burnout = False
         self._history = {"t": [], "pc": [], "thrust": [], "ab": []}
@@ -373,8 +443,11 @@ class MainWindow(QMainWindow):
         self._history = {"t": [], "pc": [], "thrust": [], "ab": []}
         self._g_peak = 0.0
         self._stats_meta = None
+        self._run_engine = None
+        self._grain_names = []
         self.motor_panel.start_button.setEnabled(True)
         self.plot_panel.reset()
+        self.grain_image_panel.clear()
         if self.viz_panel is not None:
             self.viz_panel.clear()
         self.stats_panel.clear()
@@ -385,7 +458,13 @@ class MainWindow(QMainWindow):
 
     def _on_step_done(self, result):
         self._step_count += 1
-        self.plot_panel.append(result["t"], result["pc"], result["thrust"], result["ab"])
+        at = self._stats_meta["at"] if self._stats_meta else 0.0
+        self.plot_panel.append_sample(result["t"], {
+            "Pressure [MPa]": result["pc"] / 1e6,
+            "Thrust [N]": result["thrust"],
+            "Burn area [cm²]": result["ab"] * 1e4,
+            "Kn [-]": result["ab"] / at if at else 0.0,
+        })
         for key in ("t", "pc", "thrust", "ab"):
             self._history[key].append(result[key])
         self._g_peak = max(self._g_peak, result.get("g_max", 0.0))

@@ -4,18 +4,14 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: **Step 5.2 재확인 USER 게이트** → 통과 시 Step 5.3
+## ▶ 다음에 할 일: **Step 5.3 USER 게이트** → 통과 시 Step 5.4
 
-**Phase 4 완료**, 5.1 통과. 5.2 1차 게이트 피드백 3건 반영 완료(레이아웃 전면 개편):
-- **로드 함정 수정**: 실행 불가 상태로 저장된 모터가 다시 열리지 않던 버그 — 이제 무조건 열리고
-  문제는 "Opened with notes"로 표시(검증은 Start에서 실행을 막는다).
-- **단일 열 고정 레이아웃**: 스플리터·가로 스크롤·3열 제거. 좌측 430px 고정(세로 스크롤만),
-  그레인처럼 Nozzle/Propellant/Chamber/Ignition/Simulation도 **리스트 + Edit 다이얼로그**로 통일.
-- **그레인 2D 단면 미리보기**: 리스트 아래(선택 그레인) + 그레인 다이얼로그(라이브, 편집 중 무효
-  형상은 검증 메시지 표시). `core_boundary_polylines` — 시뮬레이터가 시드하는 바로 그 필드라
-  DXF 업로드 확인 용도로 정확하다.
-재확인 항목: 좌측 열이 가려지지 않는지, 컴포넌트 Edit 다이얼로그, 그레인 미리보기(DXF 포함),
-에러 상태 저장→로드, 0D 두 엔진 런, 3D 런(체크박스 먼저).
+**Phase 4 완료**, 5.1·5.2 게이트 통과(레이아웃 재작업 2회 — 단일 열 고정 + 폭 측정 기반 — 사용자 확인).
+**5.3 코딩 완료, GUI 확인 대기**: 서브플롯별 채널 콤보(2×2 유지; 0D는 per-grain 포함 11채널),
+타임 슬라이더(4플롯 커서선 + 0D 그레인 이미지 + 3D 재생 프레임 연동), 그레인 후퇴 이미지 패널
+(web map imshow + 슬라이더 시점 전선 contour — contour level이 곧 regression 채널 값).
+확인 항목: 0D 런 후 슬라이더 스크럽(커서선·전선 이동·web burned 캡션), 채널 콤보 전환
+(멀티그레인 스택이면 Regression에 선 2개 + 범례), 3D 런 후 슬라이더가 3D 재생을 따라가는지.
 
 > **프로젝트 제1 목적 (사용자 재확인)**: openMotor를 베끼는 것이 아니라, openMotor 같은
 > 공신력 있는 시뮬레이션을 참조하여 **이상적 조건 하의 현실을 가장 정확하게 묘사**하는 것.
@@ -37,7 +33,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 `burnout_web_thres = 2.54e-5`, 종료는 피크 추력의 0.1%, 첫 샘플 `force = 0`,
 `mass` 채널의 한 스텝 지연, `FmmGrain.faceArea`의 savgol 평활.
 
-현재 상태: 테스트 **370개 통과**, 3D 골든 3종(4.5에서 재생성) + openMotor 골든 10종.
+현재 상태: 테스트 **374개 통과**, 3D 골든 3종(4.5에서 재생성) + openMotor 골든 10종.
 
 ## 상태 체크리스트
 
@@ -66,7 +62,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 4.5 | **3D 챔버 ODE 보존형화** (물리 변경, 골든 재생성) | S | USER | ✅ 확인됨 | |
 | 5.1 | 문서 컨트롤러 + 메뉴바 + **.ric 실물 상호운용** | M | USER | ✅ 확인됨 | |
 | 5.2 | 단일 창 전환 + run_0d 워커 경로 + 그레인 리스트 | L | USER | ✅ **← GUI 확인 대기** | |
-| 5.3 | 채널 셀렉터 + 타임 슬라이더 + 그레인 이미지 | M | USER | ⬜ | |
+| 5.3 | 채널 셀렉터 + 타임 슬라이더 + 그레인 이미지 | M | USER | ✅ **← GUI 확인 대기** | |
 | 5.4 | 추진제 편집기 + 단위 환경설정 | M | USER | ⬜ | |
 | 5.5 | Undo/Redo + Theory/About + CSV/ENG export (+.bsx 선택) | M | USER | ⬜ | |
 | 6.1 | 실측 오버레이 + a/n·c*eff 특성화 | M | USER | ⬜ | |
@@ -656,8 +652,18 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   (`grain_forms.draw_grain_cross_section`): 시뮬레이터가 시드하는 `core_boundary_polylines` 필드
   그대로 — 미리보기가 곧 연소할 형상이다(DXF 검수 용도 정확). 리스트 아래(선택 그레인) +
   그레인 다이얼로그(라이브; 편집 중 무효 형상은 검증 메시지). 테스트 370개. **Gate: USER 재확인**.
-- **5.3 (M)** 결과 영역: 서브플롯별 채널 콤보(2×2 유지), 타임 슬라이더(0D: 샘플 인덱스+그레인 이미지+커서선;
-  3D: viz 재생 프레임), `grain_image_panel.py`(그레인별 후퇴 맵 imshow + 슬라이더 web contour). **Gate: USER**.
+- **5.3 (M, 완료)** 결과 영역: `plot_panel.py` 재작성 — 4개 `_PlotCell`(셀마다 자체 캔버스 + 채널 콤보,
+  2×2 유지) + 타임 슬라이더. 패널은 물리를 모른다: main_window의 `_series_from_channels`가 표시 단위·
+  per-grain 컬럼·범례까지 준비하고 패널은 저장/선택/그리기만(0D `set_data` 통짜 / 3D `begin_run`+
+  `append_sample` 스텝). 0D 채널 11종(Pc/F/Ab/Kn/Pe/ΔD목 + per-grain mass/ṁ/G/regression/web —
+  멀티그레인이면 그레인당 선 1개 + 범례). 슬라이더 → `cursor_moved(index)` → 4플롯 커서선 +
+  `grain_image_panel.set_sample` + (3D·빌드 후) `viz_panel.show_time(t)`(최근접 프레임; 프레임은
+  연소 구간만 캐시되므로 blowdown 시각은 마지막 프레임에 정지).
+  `grain_image_panel.py` 신설: 그레인별 **표시용** web map(워커 `_display_maps`, DISPLAY_MAP_DIM=300,
+  OD 밖 NaN, conical/endburner는 캡션) imshow + 슬라이더 시점 전선 contour — **contour level이 곧
+  regression 채널 값**(map의 level set이 그 web에서의 연소 윤곽이라는 regression2d 자체 구성).
+  물리 무영향(표시용 맵은 물리가 안 읽음). **함정**: web_map은 [x,y]("ij") 인덱싱 — imshow/contour에
+  `.T`+`origin="lower"` 필수, 아니면 비대칭 포트(moon/C)가 거울상. 테스트 374개. **Gate: USER**.
 - **5.4 (M)** 추진제 편집기(내장 읽기전용 + 사용자 추진제 영속, 탭 테이블 + r(P) 미리보기 그래프) +
   `units.py`/`preferences_dialog.py`(Pa/MPa/psi, N/lbf, kg/g/lb, m/mm/in). **Gate: USER**.
 - **5.5 (M)** Undo/Redo(Edit 메뉴), Help→Theory 다이얼로그(theory_panel 임베드)+About(openMotor 크레딧),

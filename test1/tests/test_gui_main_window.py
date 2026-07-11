@@ -104,11 +104,68 @@ def test_a_zero_d_run_crosses_the_worker_thread_end_to_end(app, window, engine):
 
     assert _pump_until(app, lambda: panel.start_button.isEnabled()), \
         "sim0d_done never came back from the worker thread"
-    assert len(window.plot_panel.t_data) > 30
-    assert max(window.plot_panel.pc_data) > 1.0     # MPa, a real burn
+    assert window.plot_panel.sample_count() > 30
+    assert max(window.plot_panel.series("Pressure [MPa]")[0]) > 1.0
     assert window._history["ab"][1] > 0.0
     # the stats tab is populated (its export button arms only on real data)
     assert window.stats_panel._export_btn.isEnabled()
+
+
+def test_the_results_slider_drives_cursor_and_grain_image(app, window):
+    """Step 5.3's spine: after a 0D run the slider selects a sample, every
+    subplot gets a cursor line, and the grain image's front contour follows
+    the regression channel at that sample."""
+    panel = window.motor_panel
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_qs"))
+    window.start()
+    assert _pump_until(app, lambda: panel.start_button.isEnabled())
+
+    plot = window.plot_panel
+    last = plot.sample_count() - 1
+    assert plot.slider.maximum() == last
+    image = window.grain_image_panel
+    assert image._maps and image._maps[0] is not None      # a BATES has a map
+
+    seen = []
+    plot.cursor_moved.connect(seen.append)
+    middle = last // 2
+    plot.slider.setValue(middle)
+    app.processEvents()
+    assert seen == [middle]
+    assert image._sample == middle
+    # the caption reads the regression at that sample, in mm
+    expected = window._history and image._regressions[middle][0] * 1e3
+    assert f"{expected:.2f}" in image.caption.text()
+
+
+def test_per_grain_channels_carry_one_column_per_grain(app, window):
+    """A two-grain stack must plot two regression lines, not one."""
+    from rocket_sim.motor import default_motor
+    panel = window.motor_panel
+    panel._grains.append(default_motor().grains[0])
+    panel._refresh_grain_list()
+    panel.chamber_length.setValue(220.0)
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_qs"))
+    window.start()
+    assert _pump_until(app, lambda: panel.start_button.isEnabled())
+
+    assert len(window.plot_panel.series("Regression [mm]")) == 2
+    assert len(window.plot_panel.series("Pressure [MPa]")) == 1
+    # both grains are offered in the image panel's combo
+    assert window.grain_image_panel.grain_combo.count() == 2
+
+
+def test_a_channel_combo_switches_what_a_cell_shows(app, window):
+    panel = window.motor_panel
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_qs"))
+    window.start()
+    assert _pump_until(app, lambda: panel.start_button.isEnabled())
+
+    cell = window.plot_panel._cells[0]
+    assert cell.selected() == "Pressure [MPa]"
+    cell.combo.setCurrentText("Web left [mm]")
+    app.processEvents()
+    assert cell.ax.get_ylabel() == "web left [mm]"
 
 
 def test_the_transient_engine_reads_lower_than_quasi_steady(app, window):
@@ -120,7 +177,7 @@ def test_the_transient_engine_reads_lower_than_quasi_steady(app, window):
         panel.engine_combo.setCurrentIndex(panel.engine_combo.findData(engine))
         window.start()
         assert _pump_until(app, lambda: panel.start_button.isEnabled())
-        peaks[engine] = max(window.plot_panel.pc_data)
+        peaks[engine] = max(window.plot_panel.series("Pressure [MPa]")[0])
     drop = 1.0 - peaks["0d_ode"] / peaks["0d_qs"]
     assert 0.005 < drop < 0.05
 

@@ -93,8 +93,8 @@ grain the model lets burn, not just to c* and Cf.
   interleaves two chains → overlapping step requests).
 - `step_done` payload keys: t, pc, thrust, ab, phi, active, burned_out,
   m_prop, port_area0, g_max. `sim0d_done` keys: success, alerts, channels,
-  burn_time, impulse, propellant_mass, peak_mass_flux, port_area0. Add keys,
-  never rename.
+  burn_time, impulse, propellant_mass, peak_mass_flux, port_area0,
+  grain_maps. Add keys, never rename.
 - Dirty-flag: every new config widget MUST be registered in `MotorPanel.
   _watch(...)` or Start won't reconfigure after the user edits it. `_watch`
   branches on widget type (QComboBox → currentIndexChanged, QCheckBox →
@@ -115,6 +115,29 @@ grain the model lets burn, not just to c* and Cf.
   wired to `_update_grid_readout`) feeds `MainWindow._confirm_grid_cost`,
   a Yes/No dialog shown only past the soft limit. `_configure_3d` then calls
   `make_grid_isotropic(..., warn_over_soft_limit=False)`.
+
+## Results area (Step 5.3)
+- PlotPanel is four `_PlotCell`s (own canvas + channel combo each, 2x2) over a
+  time slider. It is deliberately physics-dumb: main_window prepares every
+  series (`_series_from_channels` — display units, one column per grain,
+  legend names) and the panel only stores/selects/draws. Two feeds:
+  `set_data(time, series, defaults)` for 0D wholesale, `begin_run` +
+  `append_sample` for the stepped 3D path. Introspect with `sample_count()` /
+  `series(name)` — the old `t_data`/`pc_data` lists are gone.
+- The slider emits `cursor_moved(index)`; main_window routes it to the grain
+  image (`set_sample`) and, for a finished 3D run with the view enabled, to
+  `viz_panel.show_time(t)` (nearest cached frame; frames only cover the
+  burning phase, so blowdown times park on the last frame).
+- `grain_image_panel.GrainImagePanel` draws each grain's DISPLAY web map with
+  the front contour at the slider's sample: the contour level IS the
+  `regression` channel value (the map's level set at web w is the burning
+  outline after burning w — that is regression2d's own construction).
+  The maps ship in the `sim0d_done` payload (`sim_worker._display_maps`,
+  DISPLAY_MAP_DIM=300, NaN outside the OD, None for conical/endburner —
+  no 2D cross-section). The physics never reads these maps.
+- web_map arrays are indexed [x, y] (meshgrid "ij"): imshow needs `.T` plus
+  `origin="lower"`, and the contour must use the same transpose or the front
+  is mirrored for asymmetric ports (moon, C grain).
 
 ## Layout decisions (user-driven; don't regress)
 - MotorPanel = ONE narrow fixed-width column (430 px scroll area, vertical

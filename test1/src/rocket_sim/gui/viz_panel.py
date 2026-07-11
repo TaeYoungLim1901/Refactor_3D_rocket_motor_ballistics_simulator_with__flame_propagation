@@ -168,6 +168,17 @@ class VizPanel(QWidget):
 
     # --- playback transport ---
 
+    def show_time(self, t):
+        """Jump playback to the frame nearest simulation time `t` -- the
+        results slider's hook (Step 5.3). Frames only cover the burning phase
+        (nothing is cached through blowdown), so a tail-end t parks on the
+        last frame. No-op until build_playback has finished."""
+        if not self._meshes or self._meshes[-1] is None or not self._cache.times:
+            return
+        index = min(range(len(self._cache.times)),
+                    key=lambda i: abs(self._cache.times[i] - t))
+        self._show_frame(index)
+
     def _toggle_play(self):
         if not self._meshes:
             return

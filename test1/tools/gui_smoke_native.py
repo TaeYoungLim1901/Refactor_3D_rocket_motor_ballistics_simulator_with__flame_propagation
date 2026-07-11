@@ -64,7 +64,7 @@ def main():
     window.pause()
     app.processEvents()
     steps_at_pause = window._step_count
-    assert len(window.plot_panel.t_data) >= 3
+    assert window.plot_panel.sample_count() >= 3
     assert window.viz_panel.has_frames(), "no playback frames were cached"
     print(f"3D run stepped {steps_at_pause}x, frames cached")
 
@@ -74,9 +74,10 @@ def main():
     window.start()
     pump(app, lambda: panel.start_button.isEnabled(), 60.0,
          "sim0d_done never came back")
-    assert len(window.plot_panel.t_data) > 30
-    print(f"0D run returned {len(window.plot_panel.t_data)} samples, "
-          f"peak Pc {max(window.plot_panel.pc_data):.3f} MPa")
+    assert window.plot_panel.sample_count() > 30
+    pc = window.plot_panel.series("Pressure [MPa]")[0]
+    print(f"0D run returned {window.plot_panel.sample_count()} samples, "
+          f"peak Pc {max(pc):.3f} MPa")
 
     window.close()
     app.processEvents()
