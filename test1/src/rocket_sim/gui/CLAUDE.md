@@ -137,6 +137,27 @@ never touches numpy/VTK state directly.
 - Help > Theory... wraps TheoryPanel in a lazily created dialog; About holds
   the openMotor credit. The Theory TAB is gone — don't re-add it.
 
+## Test-data overlay & characterization (Step 6.1)
+- `ext/characterize.py` + `fileio/testdata.py` are Qt-free; NO engine imports
+  them (adding/removing an extension can never move a golden — pinned by the
+  full suite staying bit-identical).
+- The overlay is stored SI in `MainWindow._test_data` and RE-MINTED into
+  display units at every run start (`_push_overlay` after begin_run/
+  set_data) — display units are per-run, and the overlay must follow.
+  PlotPanel._overlays deliberately SURVIVES reset/begin_run/set_data (the
+  point is comparing against the next run); only "Clear overlay" drops it.
+- `CharacterizeDialog` reads the motor ONCE through `_validated_config()`
+  (same gate as a run). The single-test fit first computes eta_cstar from
+  the MEASURED mass, then inverts the same chain the engines run forward
+  (`cd*pc*at/(eta*c*_ideal)`); thermochemistry (k/T0/M) for c*_ideal comes
+  from `get_tab(p_avg)`. "Write fit to library" creates a NEW user
+  propellant (single tab over the measured range, k/t/m copied from the
+  source) — it never overwrites the source propellant. "Apply eta" sets the
+  panel's cstar_eff spin (watched -> undoable, reconfigures next Start).
+- The plumbing test synthesizes a burn from the DIALOG'S OWN constants and
+  demands the fit return the constructed (a, n, eta) — if someone rewires
+  At/Cd/rho/c*, that test fails before a user mis-fits a propellant.
+
 The stats panel's ISP row is labelled **"Delivered ISP"** and divides total
 impulse by the LOADED propellant mass — so it is sensitive to how much of the
 grain the model lets burn, not just to c* and Cf.

@@ -39,6 +39,8 @@ from rocket_sim import geometry
 from rocket_sim.alerts import AlertLevel
 from rocket_sim.fileio import csv_export, eng
 from rocket_sim.gui import units
+from rocket_sim.gui.characterize_dialog import (
+    CharacterizeDialog, load_test_data)
 from rocket_sim.gui.document import MotorDocument
 from rocket_sim.gui.editor_dialogs import ComponentDialog
 from rocket_sim.gui.export_dialogs import CsvExportDialog, EngExportDialog
@@ -242,6 +244,11 @@ class MainWindow(QMainWindow):
         # exports); the loaded propellant mass goes into the .eng header.
         self._last_channels = None
         self._last_prop_mass = None
+        # Measured test-stand series (SI); the plot overlay is re-derived
+        # from it whenever display units are minted (per run) or it changes.
+        self._test_data = None
+        self.plot_panel.overlay_requested.connect(self._load_overlay)
+        self.plot_panel.overlay_clear_requested.connect(self._clear_overlay)
 
         self.document = MotorDocument(self.motor_panel, self)
         self.document.changed.connect(self._update_title)
@@ -308,6 +315,9 @@ class MainWindow(QMainWindow):
         library_action = QAction("Propellant &library...", self)
         library_action.triggered.connect(self.motor_panel.open_propellant_editor)
         edit_menu.addAction(library_action)
+        characterize_action = QAction("&Characterize propellant...", self)
+        characterize_action.triggered.connect(self._open_characterize)
+        edit_menu.addAction(characterize_action)
 
         help_menu = self.menuBar().addMenu("&Help")
         theory_action = QAction("&Theory...", self)
@@ -380,6 +390,45 @@ class MainWindow(QMainWindow):
             "Credit and thanks.<br><br>"
             "Simulation results are predictions under idealized assumptions "
             "(see Help &gt; Theory). They are not a substitute for testing.")
+
+    # -- test-data overlay & characterization (Step 6.1) ---------------------------
+
+    def _load_overlay(self):
+        data = load_test_data(self, "Overlay test data")
+        if data is not None:
+            self._test_data = data
+            self._push_overlay()
+
+    def _clear_overlay(self):
+        self._test_data = None
+        self.plot_panel.clear_overlay()
+
+    def _push_overlay(self):
+        """The stored SI test series as display-unit overlay channels. Called
+        when the data loads AND at every run start -- display units are
+        minted per run, and the overlay must follow them."""
+        if self._test_data is None:
+            return
+        prefs = units.preferences
+        data = self._test_data
+        overlays = {}
+        if data.pressure is not None:
+            overlays["Pressure"] = {
+                "time": list(data.time),
+                "values": [prefs.from_si("pressure", p) for p in data.pressure],
+                "label": f"test: {data.name} [{prefs.label('pressure')}]"}
+        if data.force is not None:
+            overlays["Thrust"] = {
+                "time": list(data.time),
+                "values": [prefs.from_si("force", f) for f in data.force],
+                "label": f"test: {data.name} [{prefs.label('force')}]"}
+        self.plot_panel.set_overlay(overlays)
+
+    def _open_characterize(self):
+        config = self._validated_config()
+        if config is None:
+            return      # the fits need At/Cd/propellant/grains -- same gate as a run
+        CharacterizeDialog(self.motor_panel, config, self).exec()
 
     # -- result exports -----------------------------------------------------------
 
@@ -528,6 +577,7 @@ class MainWindow(QMainWindow):
         throat_diameter = math.sqrt(4.0 * at / math.pi) if at else 0.0
         series = _series_from_channels(channels, throat_diameter)
         self.plot_panel.set_data(channels["time"], series, _DEFAULT_CHANNEL)
+        self._push_overlay()        # re-mint the overlay in this run's units
 
         # The stats panel keeps its SI history contract; rebuild Ab in SI
         # rather than un-converting the display series.
@@ -596,6 +646,7 @@ class MainWindow(QMainWindow):
         self.plot_panel.begin_run(
             {name: _single(label) for name, label in zip(_3D_SERIES, labels)},
             _DEFAULT_CHANNEL)
+        self._push_overlay()        # re-mint the overlay in this run's units
         self.stats_panel.clear()
         self._run_engine = "3d"
         self._max_time = cfg["max_time"]

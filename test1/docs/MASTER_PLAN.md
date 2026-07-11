@@ -17,7 +17,16 @@ openMotor는 전샘플 기록). `.bsx`는 D6대로 드롭 가능 후속.
 **1차 게이트**: 재시작·export·Theory 이동(승인·유지)은 통과. Undo는 "방금 친 수치만 되돌아감" →
 **97a458b**: 스택은 정상, 원인은 모달 ComponentDialog 안에서 QLineEdit이 Ctrl+Z를 가로채는 것.
 애플리케이션 eventFilter로 라우팅(범위: 메인창+ComponentDialog; GrainDialog/추진제 편집기/export
-다이얼로그는 의도적 제외), Edit 메뉴 aboutToShow가 디바운스 flush. 테스트 427개. **undo 재확인 대기.**
+다이얼로그는 의도적 제외), Edit 메뉴 aboutToShow가 디바운스 flush. **5.5 게이트 통과.**
+
+**6.1 코딩 완료, GUI 확인 대기**: `fileio/testdata.py`(구분자 스니핑 테이블 로더 + burn_window 5% 규약),
+`ext/characterize.py`(Saint-Robert log-log LSQ, 단일시험 압력적분 — 엔진의 `cd·pc·at/(η·c*)` 체인의 역연산,
+η_c* = (At∫Pc dt/m_p)/c*_ideal, 다중시험 r̄=W/t_b 점), Results 오버레이(점선; SI 저장 + 런마다 표시단위
+재발행, reset에도 생존 — "Clear overlay"만 제거), Edit→Characterize propellant... 다이얼로그(단일/다중
+피팅, "Write fit to library" = 새 사용자 추진제 생성 — 원본 불변, k/T0/M은 원본 탭 복사; "Apply η"는
+cstar_eff 위젯 설정 = undoable). ext/는 엔진이 임포트하지 않음 → 골든 비트 동일(전체 스위트로 확인).
+합성 왕복 테스트: Kn 폐합 생성 데이터에서 (a,n) 1e-9 재현(수치층) / 다이얼로그 자체 상수로 1% 재현(배선층).
+테스트 448개.
 
 **5.4 게이트 통과** (단위 전환·왕복·추진제 CRUD 사용자 확인).
 **Start 재시작 회귀 수정됨**: 원인은 완주한 3D 런이 `_configured=True`를 남겨 Start가
@@ -91,8 +100,8 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 5.2 | 단일 창 전환 + run_0d 워커 경로 + 그레인 리스트 | L | USER | ✅ **← GUI 확인 대기** | |
 | 5.3 | 채널 셀렉터 + 타임 슬라이더 (그레인 이미지는 게이트에서 컷) | M | USER | ✅ 확인됨 | |
 | 5.4 | 추진제 편집기 + 단위 환경설정 (SI/imperial) | M | USER | ✅ 확인됨 | |
-| 5.5 | Undo/Redo + Theory/About + CSV/ENG export (+.bsx 선택) | M | USER | ✅ **← GUI 확인 대기** | |
-| 6.1 | 실측 오버레이 + a/n·c*eff 특성화 | M | USER | ⬜ | |
+| 5.5 | Undo/Redo + Theory/About + CSV/ENG export (+.bsx 선택) | M | USER | ✅ 확인됨 | f8e0daa+97a458b |
+| 6.1 | 실측 오버레이 + a/n·c*eff 특성화 | M | USER | ✅ **← GUI 확인 대기** | |
 | 6.2 | two-phase 손실 + σp 온도 민감도 | M | USER | ⬜ | |
 | 6.3 | 케이스/하드웨어 모듈 | M | USER | ⬜ | |
 | 6.4a | RocketCEA 스파이크 (타임박스) | S | headless | ⬜ | |

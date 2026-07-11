@@ -290,6 +290,44 @@ def test_a_finished_0d_run_arms_the_result_exports(app, window, tmp_path):
     assert not window.export_eng_action.isEnabled()
 
 
+def test_the_overlay_follows_display_units_across_a_run(app, window):
+    """The overlay is stored SI and re-minted per run: after loading test
+    data and running, the plotted overlay is in the run's display units and
+    still there (reset must not eat it)."""
+    from rocket_sim.fileio.testdata import TestData
+    window._test_data = TestData(name="t1", time=[0.0, 1.0, 2.0],
+                                 pressure=[0.5e6, 4.0e6, 0.2e6])
+    window._push_overlay()
+    assert window.plot_panel.overlay("Pressure")["values"] == pytest.approx(
+        [0.5, 4.0, 0.2])            # MPa default preferences
+
+    panel = window.motor_panel
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_qs"))
+    window.start()
+    assert _pump_until(app, lambda: panel.start_button.isEnabled())
+    overlay = window.plot_panel.overlay("Pressure")
+    assert overlay["values"][1] == pytest.approx(4.0)
+    dashed = [line for line in window.plot_panel.ax.get_lines()
+              if line.get_linestyle() == "--"
+              and line.get_label().startswith("test")]
+    assert len(dashed) == 1
+
+    window.plot_panel.overlay_clear_requested.emit()
+    assert window._test_data is None
+
+
+def test_characterize_opens_from_a_valid_motor(app, window):
+    """The menu handler gates on the same validated config a run uses; with
+    the default motor it must construct (not exec) a working dialog."""
+    from rocket_sim.gui.characterize_dialog import CharacterizeDialog
+    config = window._validated_config()
+    assert config is not None
+    dialog = CharacterizeDialog(window.motor_panel, config, window)
+    assert not dialog.single_button.isEnabled()      # no data loaded yet
+    assert dialog.prop_mass_spin.value() > 0.0       # geometric mass prefill
+    dialog.close()
+
+
 def test_live_axes_only_ever_expand():
     """The wobble fix: during a stepped run the axes must never shrink, and
     must grow in headroom jumps rather than refitting on every sample."""

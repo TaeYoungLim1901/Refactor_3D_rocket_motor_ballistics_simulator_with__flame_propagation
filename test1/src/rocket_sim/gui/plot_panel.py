@@ -24,11 +24,14 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget)
+    QComboBox, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout,
+    QWidget)
 
 
 class PlotPanel(QWidget):
     cursor_moved = Signal(int)      # sample index under the slider
+    overlay_requested = Signal()    # "Overlay test data..." (main_window loads)
+    overlay_clear_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -40,6 +43,13 @@ class PlotPanel(QWidget):
         self.combo = QComboBox()
         self.combo.currentIndexChanged.connect(lambda *_: self._redraw(live=False))
         combo_row.addWidget(self.combo, stretch=1)
+        self.overlay_button = QPushButton("Overlay test data...")
+        self.overlay_button.clicked.connect(self.overlay_requested)
+        self.clear_overlay_button = QPushButton("Clear overlay")
+        self.clear_overlay_button.clicked.connect(self.overlay_clear_requested)
+        self.clear_overlay_button.setEnabled(False)
+        combo_row.addWidget(self.overlay_button)
+        combo_row.addWidget(self.clear_overlay_button)
         layout.addLayout(combo_row)
 
         self._figure = Figure(figsize=(7.5, 5.0))
@@ -65,6 +75,30 @@ class PlotPanel(QWidget):
         self._live_xmax = 0.0
         self._live_ymin = 0.0
         self._live_ymax = 0.0
+        # Measured test-stand series, {channel: {"time", "values", "label"}}
+        # in DISPLAY units (main_window re-pushes them per run, when units are
+        # minted). Deliberately SURVIVES reset/begin_run/set_data: the whole
+        # point of an overlay is comparing it against the next run.
+        self._overlays = {}
+
+    # -- overlay ------------------------------------------------------------------
+
+    def set_overlay(self, overlays):
+        self._overlays = dict(overlays)
+        self.clear_overlay_button.setEnabled(bool(self._overlays))
+        # Before any run the combo is empty; offer the overlay's channels so
+        # freshly loaded test data is visible immediately.
+        if self.combo.count() == 0 and self._overlays:
+            self._set_options(list(self._overlays), next(iter(self._overlays)))
+        self._redraw(live=False)
+
+    def clear_overlay(self):
+        self._overlays = {}
+        self.clear_overlay_button.setEnabled(False)
+        self._redraw(live=False)
+
+    def overlay(self, name):
+        return self._overlays[name]
 
     # -- data feeds -------------------------------------------------------------
 
@@ -74,6 +108,8 @@ class PlotPanel(QWidget):
         self.combo.blockSignals(True)
         self.combo.clear()
         self.combo.blockSignals(False)
+        if self._overlays:      # the overlay outlives the run it compared to
+            self._set_options(list(self._overlays), next(iter(self._overlays)))
         self.slider.blockSignals(True)
         self.slider.setRange(0, 0)
         self.slider.setEnabled(False)
@@ -154,12 +190,21 @@ class PlotPanel(QWidget):
         self._cursor = None
         ax.set_xlabel("t [s]")
         entry = self._series.get(self.selected())
+        overlay = self._overlays.get(self.selected())
+        if overlay is not None and overlay["time"]:
+            ax.plot(overlay["time"], overlay["values"], linestyle="--",
+                    linewidth=1.2, color="tab:orange", label=overlay["label"])
+            if entry is None or not self._time:
+                ax.set_ylabel(overlay["label"])
+                ax.legend(fontsize=8, loc="best")
+                ax.relim()
+                ax.autoscale_view()
         if entry is not None and self._time:
             for column, name in zip(entry["columns"], entry["legend"]):
                 ax.plot(self._time[:len(column)], column,
-                        label=name, linewidth=1.4)
+                        label=name or "simulated", linewidth=1.4)
             ax.set_ylabel(entry["label"])
-            if len(entry["columns"]) > 1:
+            if len(entry["columns"]) > 1 or overlay is not None:
                 ax.legend(fontsize=8, loc="best")
             if live:
                 self._expand_only_limits(ax, entry)
