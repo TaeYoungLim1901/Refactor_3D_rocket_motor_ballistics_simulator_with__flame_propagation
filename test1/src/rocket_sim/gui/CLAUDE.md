@@ -2,9 +2,9 @@
 
 PySide6 (NOT PyQt5). Single window since Step 5.2: a File menu over a splitter
 — MotorPanel (grain list + ignition + propellant + chamber + nozzle + engine
-choice) on the left, Results / Statistics / 3D View / Theory tabs on the
-right. Worker QThread owns the simulation; GUI never touches numpy/VTK state
-directly.
+choice) on the left, Results / Statistics / 3D View tabs on the right (Theory
+moved to Help > Theory... at 5.5). Worker QThread owns the simulation; GUI
+never touches numpy/VTK state directly.
 
 ## Engines in the GUI (Step 5.2)
 - The engine combo (`MotorPanel.engine()`) selects `3d` / `0d_qs` / `0d_ode`.
@@ -100,6 +100,32 @@ directly.
   `_apply_chamber` hugs the grain stack's widest OD and folds any `vc_extra`
   into added length. Optional in `from_dict`, so a pre-5.1 `.rsim` loads.
 
+## Undo/Redo & result exports (Step 5.5)
+- `undo.UndoStack` is SNAPSHOT-based: it watches `config_changed`, debounces
+  bursts (COALESCE_MS), snapshots via `to_motor_config(quiet=True)` and
+  re-applies via `apply_motor_config`. Consequences: invalid mid-edit states
+  are silently skipped (history holds only serializable states), applying a
+  snapshot fires config_changed but the `_applying` guard keeps the echo out
+  of the history, and undo/redo `flush()` first so Ctrl+Z right after typing
+  undoes THAT edit. Document loads call `undo_stack.reset()` (a load is a
+  baseline, not an edit). Don't switch to per-widget commands — the adapters
+  are the only serialization that exists, and snapshots cannot drift from
+  them.
+- `to_motor_config(quiet=True)` returns None on invalid input WITHOUT the
+  dialog; the default (quiet=False) contract is unchanged.
+- Result exports (File menu) arm on a FINISHED run and disarm on reset:
+  `_last_channels` holds the SI channel table (0D: the sim0d payload; 3D:
+  history re-keyed time/pressure/force/ab). `fileio/csv_export.py` writes SI
+  on purpose — "SI ends at the glass" and a CSV is a data file, not glass
+  (openMotor converts to display units; we deliberately do not).
+- `fileio/eng.py` follows openMotor's engExporter conventions (header field
+  order, trailing zero-thrust point, +0.01 N bump at t=0, ';' terminators,
+  impulse letters that send an exact class boundary UP), with ONE deliberate
+  departure: decimation to <= 32 real samples keeping first/peak/last —
+  openMotor writes every sample and some RASP readers choke.
+- Help > Theory... wraps TheoryPanel in a lazily created dialog; About holds
+  the openMotor credit. The Theory TAB is gone — don't re-add it.
+
 The stats panel's ISP row is labelled **"Delivered ISP"** and divides total
 impulse by the LOADED propellant mass — so it is sensitive to how much of the
 grain the model lets burn, not just to c* and Cf.
@@ -193,7 +219,7 @@ grain the model lets burn, not just to c* and Cf.
   `tools/gui_smoke_native.py`, never exec().
 - StatsPanel: `update_stats(history, m_prop, meta)`;
   `write_csv(path)` is split from the file dialog for headless tests.
-- Theory tab uses matplotlib mathtext: **no `\begin{cases}`, no `\text{}`**
+- Theory (Help dialog) uses matplotlib mathtext: **no `\begin{cases}`, no `\text{}`**
   (use `\mathrm{}`); a bad string raises only at first draw, so smoke tests
   must force a render (savefig).
 - Matplotlib canvases consume wheel events, starving an enclosing

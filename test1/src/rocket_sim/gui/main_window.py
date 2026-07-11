@@ -3,8 +3,10 @@
 Left: MotorPanel, a FIXED-width single column -- the grain list with a live
 cross-section preview, the component list (Nozzle / Propellant / Chamber /
 Ignition / Simulation, each edited in its own dialog), and the engine + run
-buttons. Right: Results / Statistics / 3D View / Theory tabs. A File menu
-(MotorDocument) sits over both. Deliberately no splitter: the first 5.2 layout
+buttons. Right: Results / Statistics / 3D View tabs (Theory lives under the
+Help menu since 5.5). A File menu (MotorDocument) sits over both, with result
+exports (CSV / RASP .eng) armed once a run finishes; Edit carries snapshot
+Undo/Redo (gui/undo.py). Deliberately no splitter: the first 5.2 layout
 let the tab pane squeeze the editor until its inputs were buried (user gate
 feedback -- fixed layout beats adjustable here).
 
@@ -30,19 +32,22 @@ import math
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
-    QCheckBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QScrollArea,
-    QTabWidget, QVBoxLayout, QWidget)
+    QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QMainWindow,
+    QMessageBox, QScrollArea, QTabWidget, QVBoxLayout, QWidget)
 
 from rocket_sim import geometry
 from rocket_sim.alerts import AlertLevel
+from rocket_sim.fileio import csv_export, eng
 from rocket_sim.gui import units
 from rocket_sim.gui.document import MotorDocument
+from rocket_sim.gui.export_dialogs import CsvExportDialog, EngExportDialog
 from rocket_sim.gui.motor_panel import MotorPanel
 from rocket_sim.gui.plot_panel import PlotPanel
 from rocket_sim.gui.preferences_dialog import PreferencesDialog
 from rocket_sim.gui.sim_worker import SimWorker
 from rocket_sim.gui.stats_panel import StatsPanel
 from rocket_sim.gui.theory_panel import TheoryPanel
+from rocket_sim.gui.undo import UndoStack
 
 STEP_RE_ARM_DELAY_MS = 10
 
@@ -148,9 +153,10 @@ class MainWindow(QMainWindow):
         self.motor_panel = MotorPanel()
         self.plot_panel = PlotPanel()
         self.stats_panel = StatsPanel()
-        self.theory_panel = TheoryPanel()
         # Created lazily by _enable_viz; None means VTK has never started.
         self.viz_panel = None
+        # Created lazily by the Help menu (its mathtext render is not free).
+        self._theory_dialog = None
 
         # Fixed-width editor column, vertical scrolling only. Deliberately NOT
         # a splitter: the first 5.2 layout let the tab pane squeeze the editor
@@ -191,11 +197,13 @@ class MainWindow(QMainWindow):
         # cross-section preview already answers "what shape is this").
         self.plot_panel.cursor_moved.connect(self._on_cursor_moved)
 
+        # Theory left the tab bar for Help > Theory... at 5.5: it is reference
+        # material, not a result, and openMotor's layout (which the single
+        # window follows) keeps documentation out of the results pane.
         self.tabs = QTabWidget()
         self.tabs.addTab(self.plot_panel, "Results")
         self.tabs.addTab(self.stats_panel, "Statistics")
         self.tabs.addTab(self._viz_tab, "3D View")
-        self.tabs.addTab(self.theory_panel, "Theory")
 
         central = QWidget()
         central_layout = QHBoxLayout(central)
@@ -229,10 +237,17 @@ class MainWindow(QMainWindow):
         self._g_peak = 0.0
         self._stats_meta = None
         self._run_engine = None      # engine of the run the results belong to
+        # SI channel table of the last FINISHED run (feeds the CSV/.eng
+        # exports); the loaded propellant mass goes into the .eng header.
+        self._last_channels = None
+        self._last_prop_mass = None
 
         self.document = MotorDocument(self.motor_panel, self)
         self.document.changed.connect(self._update_title)
+        self.undo_stack = UndoStack(self.motor_panel)
         self._build_menu()
+        self.undo_stack.changed.connect(self._update_undo_actions)
+        self._update_undo_actions()
         self._update_title()
 
     # -- menu / document ---------------------------------------------------------
@@ -256,8 +271,23 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         add("&Import openMotor .ric...", self.document.import_ric, resets=True)
         add("&Export openMotor .ric...", self.document.export_ric)
+        file_menu.addSeparator()
+        # Result exports arm only once a run has finished (reset disarms).
+        self.export_csv_action = add("Export results &CSV...", self._export_csv)
+        self.export_eng_action = add("Export RASP .&eng...", self._export_eng)
+        self.export_csv_action.setEnabled(False)
+        self.export_eng_action.setEnabled(False)
 
         edit_menu = self.menuBar().addMenu("&Edit")
+        self.undo_action = QAction("&Undo", self)
+        self.undo_action.setShortcut(QKeySequence.Undo)
+        self.undo_action.triggered.connect(self.undo_stack.undo)
+        edit_menu.addAction(self.undo_action)
+        self.redo_action = QAction("&Redo", self)
+        self.redo_action.setShortcut(QKeySequence.Redo)
+        self.redo_action.triggered.connect(self.undo_stack.redo)
+        edit_menu.addAction(self.redo_action)
+        edit_menu.addSeparator()
         preferences_action = QAction("&Preferences...", self)
         preferences_action.triggered.connect(
             lambda: PreferencesDialog(self).exec())
@@ -266,11 +296,107 @@ class MainWindow(QMainWindow):
         library_action.triggered.connect(self.motor_panel.open_propellant_editor)
         edit_menu.addAction(library_action)
 
+        help_menu = self.menuBar().addMenu("&Help")
+        theory_action = QAction("&Theory...", self)
+        theory_action.triggered.connect(self._open_theory)
+        help_menu.addAction(theory_action)
+        about_action = QAction("&About...", self)
+        about_action.triggered.connect(self._show_about)
+        help_menu.addAction(about_action)
+
     def _load_action(self, operation):
         """Run a document load (New/Open/Import) and, if it actually loaded,
-        drop any in-progress run so the panels start clean under the new motor."""
+        drop any in-progress run so the panels start clean under the new
+        motor. A load is a baseline, not an edit: the undo history restarts
+        from it rather than offering to undo across it."""
         if operation():
             self.reset()
+            self.undo_stack.reset()
+
+    def _update_undo_actions(self):
+        self.undo_action.setEnabled(self.undo_stack.can_undo())
+        self.redo_action.setEnabled(self.undo_stack.can_redo())
+
+    # -- help ------------------------------------------------------------------
+
+    def _open_theory(self):
+        if self._theory_dialog is None:
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Theory")
+            dialog.resize(900, 700)
+            layout = QVBoxLayout(dialog)
+            layout.setContentsMargins(4, 4, 4, 4)
+            layout.addWidget(TheoryPanel())
+            self._theory_dialog = dialog
+        self._theory_dialog.show()
+        self._theory_dialog.raise_()
+
+    def _show_about(self):
+        QMessageBox.about(
+            self, "About",
+            "<b>Solid Rocket Motor Internal Ballistics Simulator</b><br><br>"
+            "Engines: 3D level-set burnback, 0D quasi-steady, 0D transient "
+            "chamber ODE. SI throughout; display units are preferences.<br><br>"
+            "The 0D quasi-steady engine reproduces "
+            "<a href='https://github.com/reilleya/openMotor'>openMotor</a> "
+            "(GPLv3, by Andrew Reilley and contributors) to round-off, and "
+            "openMotor's source served as the reference for the propellant "
+            "data model, the .ric/.eng interop and much of the UI layout. "
+            "Credit and thanks.<br><br>"
+            "Simulation results are predictions under idealized assumptions "
+            "(see Help &gt; Theory). They are not a substitute for testing.")
+
+    # -- result exports -----------------------------------------------------------
+
+    def _export_csv(self):
+        """File > Export results CSV: channel/grain selection, then the SI
+        table via fileio/csv_export (data files stay SI; units are for the
+        glass)."""
+        if self._last_channels is None:
+            return
+        dialog = CsvExportDialog(self._last_channels, self)
+        if not dialog.exec():
+            return
+        include, grains = dialog.selection()
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export results CSV", "results.csv", "CSV files (*.csv)")
+        if not path:
+            return
+        try:
+            csv_export.save(path, self._last_channels, include, grains)
+        except OSError as exc:
+            QMessageBox.warning(self, "Export failed", str(exc))
+
+    def _export_eng(self):
+        """File > Export RASP .eng: openMotor's header conventions, our
+        <=32-point decimation (fileio/eng.py)."""
+        if self._last_channels is None:
+            return
+        time = self._last_channels["time"]
+        force = self._last_channels["force"]
+        # openMotor's impulse sum (rectangle on the current sample), so the
+        # prefilled designation matches what it would print for the same run.
+        impulse, last = 0.0, 0.0
+        for t, f in zip(time, force):
+            impulse += f * (t - last)
+            last = t
+        average = sum(force) / len(force) if force else 0.0
+        dialog = EngExportDialog(
+            eng.designation(impulse, average),
+            self.motor_panel.chamber_inner_diameter.value(),
+            self.motor_panel.chamber_length.value(), self)
+        if not dialog.exec():
+            return
+        values = dialog.values()
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export RASP .eng", "motor.eng", "RASP engine files (*.eng)")
+        if not path:
+            return
+        try:
+            eng.save(path, time=time, force=force,
+                     prop_mass_kg=self._last_prop_mass or 0.0, **values)
+        except OSError as exc:
+            QMessageBox.warning(self, "Export failed", str(exc))
 
     def _update_title(self):
         self.setWindowTitle(
@@ -384,6 +510,10 @@ class MainWindow(QMainWindow):
         meta["g_peak"] = payload.get("peak_mass_flux", 0.0)
         self.stats_panel.update_stats(
             self._history, m_prop=payload.get("propellant_mass"), meta=meta)
+        self._last_channels = channels
+        self._last_prop_mass = payload.get("propellant_mass")
+        self.export_csv_action.setEnabled(True)
+        self.export_eng_action.setEnabled(True)
         if payload["alerts"]:
             QMessageBox.information(
                 self, "Simulation notes", "\n".join(payload["alerts"]))
@@ -465,6 +595,10 @@ class MainWindow(QMainWindow):
         self._g_peak = 0.0
         self._stats_meta = None
         self._run_engine = None
+        self._last_channels = None
+        self._last_prop_mass = None
+        self.export_csv_action.setEnabled(False)
+        self.export_eng_action.setEnabled(False)
         self.motor_panel.start_button.setEnabled(True)
         self.plot_panel.reset()
         if self.viz_panel is not None:
@@ -520,6 +654,17 @@ class MainWindow(QMainWindow):
             meta["g_peak"] = self._g_peak
             self.stats_panel.update_stats(
                 self._history, m_prop=result.get("m_prop"), meta=meta)
+            # The finished 3D history as an exportable channel table, under
+            # the same SI channel names the 0D engines use.
+            self._last_channels = {
+                "time": list(self._history["t"]),
+                "pressure": list(self._history["pc"]),
+                "force": list(self._history["thrust"]),
+                "ab": list(self._history["ab"]),
+            }
+            self._last_prop_mass = result.get("m_prop")
+            self.export_csv_action.setEnabled(True)
+            self.export_eng_action.setEnabled(True)
             return
         if self._running:
             QTimer.singleShot(STEP_RE_ARM_DELAY_MS, self._request_step)

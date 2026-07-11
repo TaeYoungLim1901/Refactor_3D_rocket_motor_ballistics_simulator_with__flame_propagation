@@ -4,7 +4,16 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: Step 5.5
+## ▶ 다음에 할 일: 5.5 USER 게이트 → Phase 6 (6.1)
+
+**5.5 코딩 완료, GUI 확인 대기**: Edit 메뉴 Undo/Redo(`gui/undo.py` — 스냅샷+디바운스,
+`to_motor_config(quiet=True)`로 무효 중간상태는 히스토리에서 제외, 로드는 히스토리 리셋),
+Help 메뉴 Theory(기존 theory_panel을 다이얼로그로 이동 — **Theory 탭 제거**)+About(openMotor 크레딧),
+File 메뉴 결과 export 2종(런 완주 시 활성화, reset 시 비활성): `fileio/csv_export.py`(SI 채널 테이블,
+채널/그레인 셀렉터 — openMotor와 달리 **의도적으로 SI 고정**, "SI는 유리까지만") +
+`fileio/eng.py`(RASP — openMotor engExporter 관례 그대로: 헤더 필드 순서/말미 0추력점/t=0 +0.01N/
+';' 2줄/등급 경계는 상위 클래스로. 의도적 이탈 1건: **≤32점 실샘플 데시메이션**(first/peak/last 보존),
+openMotor는 전샘플 기록). `.bsx`는 D6대로 드롭 가능 후속. 테스트 423개.
 
 **5.4 게이트 통과** (단위 전환·왕복·추진제 CRUD 사용자 확인).
 **Start 재시작 회귀 수정됨**: 원인은 완주한 3D 런이 `_configured=True`를 남겨 Start가
@@ -78,7 +87,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 5.2 | 단일 창 전환 + run_0d 워커 경로 + 그레인 리스트 | L | USER | ✅ **← GUI 확인 대기** | |
 | 5.3 | 채널 셀렉터 + 타임 슬라이더 (그레인 이미지는 게이트에서 컷) | M | USER | ✅ 확인됨 | |
 | 5.4 | 추진제 편집기 + 단위 환경설정 (SI/imperial) | M | USER | ✅ 확인됨 | |
-| 5.5 | Undo/Redo + Theory/About + CSV/ENG export (+.bsx 선택) | M | USER | ⬜ | |
+| 5.5 | Undo/Redo + Theory/About + CSV/ENG export (+.bsx 선택) | M | USER | ✅ **← GUI 확인 대기** | |
 | 6.1 | 실측 오버레이 + a/n·c*eff 특성화 | M | USER | ⬜ | |
 | 6.2 | two-phase 손실 + σp 온도 민감도 | M | USER | ⬜ | |
 | 6.3 | 케이스/하드웨어 모듈 | M | USER | ⬜ | |

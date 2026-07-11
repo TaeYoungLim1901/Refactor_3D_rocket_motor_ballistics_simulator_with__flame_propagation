@@ -588,31 +588,36 @@ class MotorPanel(QWidget):
 
     # -- motor document adapters --------------------------------------------------
 
-    def to_motor_config(self):
+    def to_motor_config(self, quiet=False):
         """The panel as a MotorConfig, or None after a warning dialog. The
         chamber and nozzle sanity checks that used to live in get_config run
-        here, so a save validates exactly what a run does."""
+        here, so a save validates exactly what a run does. `quiet=True`
+        (the undo stack's snapshots) returns None without any dialog -- a
+        mid-edit invalid state is not an event, just not a snapshot."""
         if not self._grains:
-            QMessageBox.warning(self, "No grains", "Add at least one grain.")
+            if not quiet:
+                QMessageBox.warning(self, "No grains", "Add at least one grain.")
             return None
         chamber_d = self.chamber_inner_diameter.value() * MM
         chamber_l = self.chamber_length.value() * MM
         max_od = max(g.to_params().outer_radius * 2.0 for g in self._grains)
         total_length = sum(g.to_params().length for g in self._grains)
         if chamber_d < max_od or chamber_l < total_length:
-            QMessageBox.warning(
-                self, "Invalid chamber",
-                "Chamber must enclose the grain stack:\n"
-                "inner diameter >= widest grain, length >= total grain length.")
+            if not quiet:
+                QMessageBox.warning(
+                    self, "Invalid chamber",
+                    "Chamber must enclose the grain stack:\n"
+                    "inner diameter >= widest grain, length >= total grain length.")
             return None
         d_throat = self.throat_diameter.value()
         d_exit = self.exit_diameter.value()
         if d_exit <= d_throat:
-            QMessageBox.warning(
-                self, "Invalid nozzle",
-                "Exit diameter must be larger than throat diameter.")
+            if not quiet:
+                QMessageBox.warning(
+                    self, "Invalid nozzle",
+                    "Exit diameter must be larger than throat diameter.")
             return None
-        if self.igniter_mass.value() == 0.0 and self.engine() == "3d":
+        if not quiet and self.igniter_mass.value() == 0.0 and self.engine() == "3d":
             QMessageBox.warning(
                 self, "No igniter charge",
                 "Igniter mass is 0: the run starts from an idealized seed-"

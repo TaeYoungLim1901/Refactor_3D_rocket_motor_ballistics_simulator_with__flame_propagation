@@ -58,13 +58,32 @@ def test_the_editor_column_is_never_clipped(app, window):
 
 def test_the_window_builds_without_vtk(window):
     assert window.viz_panel is None            # lazy: nothing imported VTK
+    # Theory moved from the tab bar to Help > Theory... at 5.5.
     tabs = [window.tabs.tabText(i) for i in range(window.tabs.count())]
-    assert tabs == ["Results", "Statistics", "3D View", "Theory"]
+    assert tabs == ["Results", "Statistics", "3D View"]
     file_menu = window.menuBar().findChildren(QMenu)[0]
     actions = [a.text() for a in file_menu.actions() if a.text()]
     assert actions == ["&New", "&Open...", "&Save", "Save &As...",
-                       "&Import openMotor .ric...", "&Export openMotor .ric..."]
+                       "&Import openMotor .ric...", "&Export openMotor .ric...",
+                       "Export results &CSV...", "Export RASP .&eng..."]
+    # result exports arm only after a finished run
+    assert not window.export_csv_action.isEnabled()
+    assert not window.export_eng_action.isEnabled()
     assert window.windowTitle().startswith("Untitled")
+
+
+def test_the_theory_dialog_opens_lazily_and_renders(app, window):
+    from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+    assert window._theory_dialog is None
+    window._open_theory()
+    dialog = window._theory_dialog
+    assert dialog is not None
+    # force the mathtext parse: a bad string raises only at first draw
+    for canvas in dialog.findChildren(FigureCanvasQTAgg):
+        canvas.figure.canvas.draw()
+    window._open_theory()                      # reuses, no second dialog
+    assert window._theory_dialog is dialog
+    dialog.close()
 
 
 def test_the_worker_config_keys_are_the_pre_5_2_contract():
@@ -161,6 +180,38 @@ def test_the_channel_combo_switches_the_plot(app, window):
     assert plot.ax.get_ylabel() == "web left [mm]"
 
 
+def test_a_finished_0d_run_arms_the_result_exports(app, window, tmp_path):
+    """The export chain end to end minus the file dialogs: run, take the
+    stored SI table, write a selected CSV and a decimated .eng from it."""
+    from rocket_sim.fileio import csv_export, eng
+    panel = window.motor_panel
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("0d_qs"))
+    window.start()
+    assert _pump_until(app, lambda: panel.start_button.isEnabled())
+    assert window.export_csv_action.isEnabled()
+    assert window.export_eng_action.isEnabled()
+
+    channels = window._last_channels
+    assert {"time", "pressure", "force", "kn", "web"} <= set(channels)
+    path = tmp_path / "out.csv"
+    csv_export.save(path, channels, include=["pressure", "web"], grains=[0])
+    assert path.read_text().splitlines()[0] == "time(s),pressure(Pa),web(m)(G1)"
+
+    eng_path = tmp_path / "out.eng"
+    eng.save(eng_path, name="X1", diameter_m=0.06, length_m=0.12,
+             prop_mass_kg=window._last_prop_mass, hardware_mass_kg=0.5,
+             manufacturer="t", time=channels["time"], force=channels["force"])
+    lines = eng_path.read_text().splitlines()
+    pairs = [l for l in lines[1:] if l != ";"]
+    assert len(pairs) <= 33          # <= 32 samples + the appended zero point
+    assert float(lines[0].split()[4]) == pytest.approx(
+        window._last_prop_mass, rel=1e-6)
+
+    window.reset()                   # reset disarms the exports
+    assert not window.export_csv_action.isEnabled()
+    assert not window.export_eng_action.isEnabled()
+
+
 def test_live_axes_only_ever_expand():
     """The wobble fix: during a stepped run the axes must never shrink, and
     must grow in headroom jumps rather than refitting on every sample."""
@@ -242,6 +293,9 @@ def test_start_after_a_finished_3d_run_starts_a_fresh_run(app, window):
     assert window._history["t"][0] == 0.0
     # deterministic solver: the rerun is a full run, not one stray sample
     assert window.plot_panel.sample_count() == first_samples
+    # a finished 3D run also arms the result exports with its history
+    assert window.export_csv_action.isEnabled()
+    assert len(window._last_channels["force"]) == first_samples
 
 
 def test_start_after_pause_resumes_the_same_solver(app, window):
