@@ -56,6 +56,18 @@ def main():
     assert window.viz_panel is not None, "3D view did not come up"
     print("3D view enabled (VTK started)")
 
+    # The panel must FILL the tab below the checkbox/note rows -- the old
+    # placeholder stretch used to split the free space 50/50 with it (the
+    # view sat in the top half only). Geometry is only real on the CURRENT
+    # tab, so select it first.
+    window.tabs.setCurrentWidget(window._viz_tab)
+    app.processEvents()
+    tab_h = window._viz_tab.height()
+    viz_h = window.viz_panel.height()
+    assert viz_h > 0.6 * tab_h, \
+        f"3D view fills only {viz_h}px of the {tab_h}px tab"
+    print(f"3D view fills the tab: {viz_h}/{tab_h} px")
+
     # A short 3D run: configure arms the chain through the worker thread.
     window.motor_panel.max_time.setValue(0.3)      # a few macro steps
     window.start()

@@ -510,7 +510,13 @@ class MainWindow(QMainWindow):
         from rocket_sim.gui.viz_panel import VizPanel   # noqa: PLC0415 -- lazy on purpose
         self.viz_panel = VizPanel()
         layout = self._viz_tab.layout()
-        layout.insertWidget(2, self.viz_panel, stretch=1)
+        # Remove the placeholder stretch first: left in place, it split the
+        # tab's free space 50/50 with the panel, so the 3D view only filled
+        # the TOP HALF of the tab (user report at the 6.3 gate). With it
+        # gone the panel is the only stretching item and takes everything
+        # under the checkbox/note rows.
+        layout.takeAt(layout.count() - 1)
+        layout.addWidget(self.viz_panel, stretch=1)
 
     # -- run control ----------------------------------------------------------------
 
