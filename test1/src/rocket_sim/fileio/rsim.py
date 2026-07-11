@@ -31,7 +31,12 @@ def dumps(config):
 
 
 def loads(text):
-    doc = yaml.safe_load(text)
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        # pyyaml's parse errors do not derive from ValueError; normalize so
+        # callers can treat "bad file" uniformly (gui/document.py catches this).
+        raise ValueError(f"not a readable .rsim file: {exc}") from exc
     if not isinstance(doc, dict) or doc.get("type") != "motor":
         raise ValueError("not a rocket_sim motor document")
     return MotorConfig.from_dict(_migrate(doc))

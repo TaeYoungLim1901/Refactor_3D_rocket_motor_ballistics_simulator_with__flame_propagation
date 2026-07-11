@@ -212,18 +212,73 @@ def test_the_version_openmotor_writes_today_is_accepted():
     assert ric.from_dict(doc).grains[0].type == "bates"
 
 
-def test_yaml_round_trip_is_plain_and_reloadable(tmp_path):
+def test_the_file_carries_openmotors_python_tags(tmp_path):
+    """A .ric is NOT plain YAML, and an earlier version of this test asserted
+    that it was -- which is exactly why export was broken. openMotor round-trips
+    through pyyaml's FULL Dumper/Loader: its `version` is a Python tuple and its
+    `type` is the Enum uilib.fileIO.fileTypes.MOTOR, and its loadFile checks
+    `fileData['type'] != fileTypes.MOTOR` and `fileData['version'] == (0,6,2)`.
+    A plain-YAML export fails the type check outright ("Loaded data type did
+    not match expected type", verified against the pinned clone's own
+    loadFile), and a plain-list version would crash its migration lookup
+    (lists are unhashable). The two header tags are the contract."""
     motor = default_motor()
     motor.propellant = get_propellant("Nakka - KNDX")
     path = tmp_path / "motor.ric"
     alerts = ric.save(motor, path)
     assert alerts                                   # always reports the dropped rsim block
     text = path.read_text(encoding="utf-8")
-    assert "!!python" not in text
-    assert yaml.safe_load(text)["version"] == [0, 6, 2]
+    assert "version: !!python/tuple" in text
+    assert "type: !!python/object/apply:uilib.fileIO.fileTypes" in text
+    # ... and the tags are confined to those two header fields: the data block
+    # alone is still safe YAML.
+    assert yaml.safe_load(text.split("data:", 1)[1])
+
     back = ric.load(path)
     assert back.propellant == motor.propellant
     assert back.grains == motor.grains
+
+
+def test_a_genuine_openmotor_file_with_python_tags_imports():
+    """The byte-level format of the pinned clone's own saveFile: yaml.dump of a
+    dict holding the version tuple and the fileTypes Enum. yaml.safe_load
+    raises ConstructorError on it, so accepting it takes our extended loader --
+    and refusing to accept it is what "import openMotor file" failing looked
+    like."""
+    doc = _openmotor_bates_ric()
+    text = (
+        "data:\n"
+        + "\n".join("  " + line for line in
+                    yaml.safe_dump(doc["data"], default_flow_style=False).splitlines())
+        + "\ntype: !!python/object/apply:uilib.fileIO.fileTypes\n- 3\n"
+        + "version: !!python/tuple\n- 0\n- 6\n- 2\n")
+    with pytest.raises(yaml.YAMLError):
+        yaml.safe_load(text)                        # the tags really do need us
+    config = ric.loads(text)
+    assert config.grains[0].type == "bates"
+    assert config.rsim.engine == "0d_qs"
+
+
+def test_a_tagged_non_motor_filetype_is_refused():
+    """fileTypes.PROPELLANTS is 2: a propellant library saved by openMotor is a
+    .ric-shaped file that is not a motor."""
+    with pytest.raises(ValueError, match="not an openMotor"):
+        ric.loads("data: {}\n"
+                  "type: !!python/object/apply:uilib.fileIO.fileTypes\n- 2\n"
+                  "version: !!python/tuple\n- 0\n- 6\n- 2\n")
+
+
+def test_corrupted_yaml_raises_valueerror_not_a_pyyaml_type():
+    """gui/document.py catches (OSError, ValueError, KeyError); pyyaml's
+    ScannerError/ConstructorError are none of those, so an unwrapped parse
+    error would escape a Qt slot as an unhandled exception. The second case is
+    also the security line: openMotor's own loader executes arbitrary tags, and
+    ours must refuse them instead."""
+    with pytest.raises(ValueError, match="not a readable"):
+        ric.loads("{unclosed: [")
+    with pytest.raises(ValueError, match="not a readable"):
+        ric.loads("data: {}\ntype: !!python/object/apply:os.system ['echo pwned']\n"
+                  "version: !!python/tuple [0, 6, 2]\n")
 
 
 def test_a_foreign_file_is_refused():

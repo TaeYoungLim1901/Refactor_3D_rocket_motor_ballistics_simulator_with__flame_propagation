@@ -32,6 +32,71 @@ from rocket_sim.motor import (
 # layout does not change.
 RIC_VERSION = (0, 6, 2)
 
+# A .ric is not plain YAML. openMotor round-trips through pyyaml's FULL
+# Dumper/Loader, and its header fields are Python objects: `version` is a
+# tuple and `type` is the Enum member uilib.fileIO.fileTypes.MOTOR (== 3), so
+# a genuine file reads
+#
+#     type: !!python/object/apply:uilib.fileIO.fileTypes
+#     - 3
+#     version: !!python/tuple
+#     - 0
+#     - 6
+#     - 2
+#
+# and openMotor's loadFile compares `fileData['type'] != fileTypes.MOTOR` and
+# `fileData['version'] == appVersion` (a tuple). A plain-YAML export therefore
+# fails its type check outright, and a plain list version would crash its
+# migration lookup (lists are unhashable). Verified against the pinned clone's
+# actual saveFile/loadFile, not inferred from source.
+#
+# So: our EXPORT emits exactly those two tags, and our IMPORT accepts exactly
+# those two tags on an otherwise-Safe loader. We do NOT use yaml.Loader --
+# openMotor's full Loader will construct arbitrary Python objects from a
+# malicious file, and that is a defect to quarantine, not to inherit.
+_TUPLE_TAG = "tag:yaml.org,2002:python/tuple"
+_FILETYPES_TAG = "tag:yaml.org,2002:python/object/apply:uilib.fileIO.fileTypes"
+_MOTOR_FILETYPE_VALUE = 3       # uilib.fileIO.fileTypes.MOTOR.value
+
+
+class _RicLoader(yaml.SafeLoader):
+    """SafeLoader plus the two tags a genuine openMotor file carries."""
+
+
+_RicLoader.add_constructor(
+    _TUPLE_TAG, lambda loader, node: tuple(loader.construct_sequence(node)))
+# The enum constructs to "motor" so `loads` can keep one type check for both
+# our own files and openMotor's; any other fileTypes value stays an int and
+# fails that check with a clear message (a .ric holding preferences is not a
+# motor, whatever the extension says).
+_RicLoader.add_constructor(
+    _FILETYPES_TAG,
+    lambda loader, node: ("motor"
+                          if loader.construct_sequence(node) == [_MOTOR_FILETYPE_VALUE]
+                          else "not-a-motor"))
+
+
+class _OpenMotorHeader(tuple):
+    """Marker for the two header values that must carry a python tag."""
+    tag = None
+
+
+class _VersionTuple(_OpenMotorHeader):
+    tag = _TUPLE_TAG
+
+
+class _MotorFileType(_OpenMotorHeader):
+    tag = _FILETYPES_TAG
+
+
+class _RicDumper(yaml.SafeDumper):
+    """SafeDumper that can emit the two tagged header fields."""
+
+
+_RicDumper.add_multi_representer(
+    _OpenMotorHeader,
+    lambda dumper, value: dumper.represent_sequence(value.tag, list(value)))
+
 # our shape key -> openMotor `Grain.geomName`
 GRAIN_TYPE_NAMES = {
     "bates": "BATES",
@@ -275,12 +340,22 @@ def from_dict(doc):
 
 
 def dumps(config):
+    """`to_dict` stays a plain-python document; the python tags openMotor's
+    loader insists on are applied here, at the serialization boundary."""
     doc, alerts = to_dict(config)
-    return yaml.safe_dump(doc, sort_keys=False, default_flow_style=False), alerts
+    doc["version"] = _VersionTuple(doc["version"])
+    doc["type"] = _MotorFileType((_MOTOR_FILETYPE_VALUE,))
+    return (yaml.dump(doc, Dumper=_RicDumper, sort_keys=False,
+                      default_flow_style=False), alerts)
 
 
 def loads(text):
-    doc = yaml.safe_load(text)
+    try:
+        doc = yaml.load(text, Loader=_RicLoader)
+    except yaml.YAMLError as exc:
+        # Normalized so callers can treat "bad file" uniformly: pyyaml's
+        # ScannerError/ConstructorError do not derive from ValueError.
+        raise ValueError(f"not a readable .ric file: {exc}") from exc
     if not isinstance(doc, dict) or doc.get("type") != "motor":
         raise ValueError("not an openMotor .ric motor file")
     return from_dict(doc)
