@@ -64,7 +64,6 @@ class MotorPanel(QWidget):
         grain_group = QGroupBox("Grains (forward to aft)")
         grain_layout = QVBoxLayout(grain_group)
         self.grain_list = QListWidget()
-        self.grain_list.setFixedHeight(96)
         self.grain_list.itemDoubleClicked.connect(lambda item: self._edit_grain())
         self.grain_list.currentRowChanged.connect(self._redraw_grain_preview)
         grain_layout.addWidget(self.grain_list)
@@ -89,12 +88,15 @@ class MotorPanel(QWidget):
         grain_layout.addWidget(self.export_core_button)
 
         # Cross-section of the SELECTED grain: shape and DXF sanity at a
-        # glance, before any simulation is run (user request).
+        # glance, before any simulation is run (user request). Minimum height,
+        # not fixed: this canvas absorbs whatever vertical room the window has
+        # to spare, so the column reads full rather than leaving a dead gap
+        # under the Run box (user gate feedback).
         self._grain_preview_fig = Figure(figsize=(2.6, 2.6))
         self.grain_preview_canvas = FigureCanvasQTAgg(self._grain_preview_fig)
-        self.grain_preview_canvas.setFixedHeight(230)
+        self.grain_preview_canvas.setMinimumHeight(220)
         self._grain_preview_ax = self._grain_preview_fig.add_subplot(111)
-        grain_layout.addWidget(self.grain_preview_canvas)
+        grain_layout.addWidget(self.grain_preview_canvas, stretch=1)
 
         # -- component forms (live in dialogs, not on the panel face) -----------
         self._build_component_forms()
@@ -103,7 +105,6 @@ class MotorPanel(QWidget):
         motor_layout = QVBoxLayout(motor_group)
         self.component_list = QListWidget()
         self.component_list.addItems(_COMPONENTS)
-        self.component_list.setFixedHeight(112)
         self.component_list.itemDoubleClicked.connect(
             lambda item: self._edit_component())
         motor_layout.addWidget(self.component_list)
@@ -135,10 +136,19 @@ class MotorPanel(QWidget):
         run_form.addRow(run_buttons)
         self.engine_combo.currentIndexChanged.connect(self._on_engine_changed)
 
-        outer_layout.addWidget(grain_group)
+        # The two lists get exact-content heights FROM THE FONT (a hardcoded
+        # pixel count clipped the fifth component row on scaled displays), and
+        # the grain group -- whose preview expands -- soaks up the rest. No
+        # trailing stretch: empty space goes into the preview, not a gap.
+        row = self.component_list.sizeHintForRow(0)
+        frame = 2 * self.component_list.frameWidth()
+        self.component_list.setFixedHeight(row * len(_COMPONENTS) + frame + 2)
+        self.grain_list.setMinimumHeight(row * 3 + frame + 2)
+        self.grain_list.setMaximumHeight(row * 5 + frame + 2)
+
+        outer_layout.addWidget(grain_group, stretch=1)
         outer_layout.addWidget(motor_group)
         outer_layout.addWidget(run_group)
-        outer_layout.addStretch(1)
 
         # -- state ------------------------------------------------------------------
         self._grains = [default_motor().grains[0]]

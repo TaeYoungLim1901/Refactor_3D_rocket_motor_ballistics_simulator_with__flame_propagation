@@ -39,6 +39,23 @@ def window(app, monkeypatch):
     w.close()
 
 
+def test_the_editor_column_is_never_clipped(app, window):
+    """The gate bug, round two: the editor's width was a hardcoded 430 px,
+    which clipped its right edge on displays with different font/DPI scaling
+    (horizontal scrolling is deliberately off, so a too-narrow viewport CUTS
+    content). The invariant: the scroll viewport must be at least as wide as
+    the panel says it needs, on whatever fonts this machine renders."""
+    window.show()
+    app.processEvents()
+    scroll = window.centralWidget().layout().itemAt(0).widget()
+    assert scroll.viewport().width() >= window.motor_panel.minimumSizeHint().width()
+    # ... and the component list shows all five rows uncut.
+    component_list = window.motor_panel.component_list
+    needed = component_list.sizeHintForRow(0) * component_list.count()
+    assert component_list.height() >= needed
+    window.hide()
+
+
 def test_the_window_builds_without_vtk(window):
     assert window.viz_panel is None            # lazy: nothing imported VTK
     tabs = [window.tabs.tabText(i) for i in range(window.tabs.count())]

@@ -41,6 +41,16 @@ def main():
     window = MainWindow()
     assert window.viz_panel is None, "VTK must not start before the checkbox"
 
+    # The editor column must fit its content on THIS machine's real fonts/DPI
+    # (the offscreen test checks the same invariant on offscreen fonts).
+    window.show()
+    app.processEvents()
+    scroll = window.centralWidget().layout().itemAt(0).widget()
+    needed = window.motor_panel.minimumSizeHint().width()
+    got = scroll.viewport().width()
+    assert got >= needed, f"editor clipped: viewport {got} < panel {needed}"
+    print(f"editor column fits: viewport {got} px >= panel {needed} px")
+
     # The lazy path this script exists for: first activation imports viz_panel.
     window.viz_enable_check.setChecked(True)
     assert window.viz_panel is not None, "3D view did not come up"

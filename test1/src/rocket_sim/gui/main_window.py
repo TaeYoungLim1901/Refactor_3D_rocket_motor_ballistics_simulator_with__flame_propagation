@@ -92,13 +92,18 @@ class MainWindow(QMainWindow):
         # Fixed-width editor column, vertical scrolling only. Deliberately NOT
         # a splitter: the first 5.2 layout let the tab pane squeeze the editor
         # until its inputs were buried, and the user asked for less layout
-        # freedom, not more (gate feedback). The panel is a single narrow
-        # column now, so nothing needs to scroll sideways, ever.
+        # freedom, not more (gate feedback). The width is measured off the
+        # panel's OWN size hint -- a hardcoded pixel count (430) clipped the
+        # column's right edge on displays with different font/DPI scaling,
+        # which is exactly where a literal cannot be right for everyone.
         panel_scroll = QScrollArea()
         panel_scroll.setWidget(self.motor_panel)
         panel_scroll.setWidgetResizable(True)
         panel_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        panel_scroll.setFixedWidth(430)
+        panel_scroll.setFixedWidth(
+            self.motor_panel.sizeHint().width()
+            + panel_scroll.verticalScrollBar().sizeHint().width()
+            + 2 * panel_scroll.frameWidth())
 
         # 3D View tab: placeholder until the checkbox first loads VTK.
         self._viz_tab = QWidget()
