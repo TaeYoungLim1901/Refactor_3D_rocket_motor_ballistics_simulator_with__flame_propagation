@@ -38,6 +38,7 @@ PyYAML==6.0.3
 QtPy==2.4.3
 requests==2.34.2
 rich==15.0.0
+rocketcea==1.2.3
 rich-rst==2.1.0
 scikit-fmm==2025.6.23
 scikit-image==0.26.0
