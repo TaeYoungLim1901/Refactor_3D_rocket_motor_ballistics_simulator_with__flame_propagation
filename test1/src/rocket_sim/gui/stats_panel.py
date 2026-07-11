@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from rocket_sim import nozzle
 from rocket_sim.constants import G0, GAMMA, KNSB_RHO_P, P_AMBIENT
+from rocket_sim.gui import units
 
 _PLACEHOLDER_TEXT = "Run a simulation to see statistics."
 
@@ -131,18 +132,29 @@ class StatsPanel(QWidget):
         p_avg = pc_integral / burn_time
         f_avg = total_impulse / burn_time
 
+        prefs = units.preferences
+        pressure_unit = prefs.label("pressure")
+        force_unit = prefs.label("force")
+        # The designation letter is defined on N·s; the displayed impulse and
+        # everything else follow the unit preferences (Step 5.4).
         self._labels["designation"].setText(
             f"{_impulse_class(total_impulse)}{max(f_avg, 0.0):.0f}")
         self._labels["burn_time"].setText(f"{burn_time:.3f} s")
-        self._labels["total_impulse"].setText(f"{total_impulse:.2f} N·s")
-        self._labels["p_max"].setText(f"{pc.max() / 1e6:.3f} MPa")
-        self._labels["p_avg"].setText(f"{p_avg / 1e6:.3f} MPa")
-        self._labels["f_max"].setText(f"{thrust.max():.2f} N")
-        self._labels["f_avg"].setText(f"{f_avg:.2f} N")
+        self._labels["total_impulse"].setText(
+            f"{prefs.from_si('force', total_impulse):.2f} {force_unit}·s")
+        self._labels["p_max"].setText(
+            f"{prefs.from_si('pressure', pc.max()):.3f} {pressure_unit}")
+        self._labels["p_avg"].setText(
+            f"{prefs.from_si('pressure', p_avg):.3f} {pressure_unit}")
+        self._labels["f_max"].setText(
+            f"{prefs.from_si('force', thrust.max()):.2f} {force_unit}")
+        self._labels["f_avg"].setText(
+            f"{prefs.from_si('force', f_avg):.2f} {force_unit}")
         if m_prop is not None and m_prop > 0.0:
             isp = total_impulse / (m_prop * G0)
             self._labels["specific_impulse"].setText(f"{isp:.1f} s")
-            self._labels["m_prop"].setText(f"{m_prop * 1e3:.1f} g")
+            self._labels["m_prop"].setText(
+                f"{prefs.from_si('mass', m_prop):.2f} {prefs.label('mass')}")
         else:
             self._labels["specific_impulse"].setText("--")
             self._labels["m_prop"].setText("--")
@@ -176,7 +188,7 @@ class StatsPanel(QWidget):
             self._labels["volume_loading"].setText(f"{loading:.1f} %")
         gl = meta.get("grain_length")
         if gl:
-            self._labels["grain_length"].setText(f"{gl * 1e3:.1f} mm")
+            self._labels["grain_length"].setText(units.fmt_length_m(gl))
         g_peak = meta.get("g_peak")
         if g_peak:
             self._labels["g_peak"].setText(f"{g_peak:.1f} kg/(m²·s)")

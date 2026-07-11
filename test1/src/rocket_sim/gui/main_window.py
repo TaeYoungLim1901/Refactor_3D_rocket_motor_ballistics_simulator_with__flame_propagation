@@ -35,18 +35,22 @@ from PySide6.QtWidgets import (
 
 from rocket_sim import geometry
 from rocket_sim.alerts import AlertLevel
+from rocket_sim.gui import units
 from rocket_sim.gui.document import MotorDocument
 from rocket_sim.gui.motor_panel import MotorPanel
 from rocket_sim.gui.plot_panel import PlotPanel
+from rocket_sim.gui.preferences_dialog import PreferencesDialog
 from rocket_sim.gui.sim_worker import SimWorker
 from rocket_sim.gui.stats_panel import StatsPanel
 from rocket_sim.gui.theory_panel import TheoryPanel
 
 STEP_RE_ARM_DELAY_MS = 10
 
-# The live channels of a 3D run; the plot opens on pressure.
-_3D_SERIES = ("Pressure [MPa]", "Thrust [N]", "Burn area [cm²]", "Kn [-]")
-_DEFAULT_CHANNEL = "Pressure [MPa]"
+# The live channels of a 3D run; the plot opens on pressure. Channel KEYS are
+# unit-less (they are combo entries and must survive a unit switch); the unit
+# lives in each series' axis label, minted per run from the preferences.
+_3D_SERIES = ("Pressure", "Thrust", "Burn area", "Kn")
+_DEFAULT_CHANNEL = "Pressure"
 
 
 def _single(label, values=()):
@@ -64,27 +68,39 @@ def _per_grain(label, samples, scale=1.0):
 
 
 def _series_from_channels(channels, throat_diameter):
-    """The 0D channel table as display series: SI in, display units out. The
-    burn area is reconstructed from Kn against the throat Kn was measured with
-    (eroded by the previous step's dThroat), exact at zero erosion."""
-    ab_cm2 = [kn * math.pi / 4.0 * (throat_diameter + dth) ** 2 * 1e4
-              for kn, dth in zip(channels["kn"], channels["dThroat"])]
+    """The 0D channel table as display series: SI in, the user's units out.
+    The burn area is reconstructed from Kn against the throat Kn was measured
+    with (eroded by the previous step's dThroat), exact at zero erosion."""
+    prefs = units.preferences
+    pressure_unit = prefs.label("pressure")
+    force_unit = prefs.label("force")
+    length_unit = prefs.label("length")
+    mass_unit = prefs.label("mass")
+    ab_disp = [prefs.area_from_si(kn * math.pi / 4.0 * (throat_diameter + dth) ** 2)
+               for kn, dth in zip(channels["kn"], channels["dThroat"])]
     return {
-        "Pressure [MPa]": _single("Pc [MPa]",
-                                  [p / 1e6 for p in channels["pressure"]]),
-        "Thrust [N]": _single("F [N]", channels["force"]),
-        "Burn area [cm²]": _single("Ab [cm²]", ab_cm2),
-        "Kn [-]": _single("Kn [-]", channels["kn"]),
-        "Exit pressure [MPa]": _single("Pe [MPa]",
-                                       [p / 1e6 for p in channels["exitPressure"]]),
-        "Throat growth [mm]": _single("ΔD throat [mm]",
-                                      [d * 1e3 for d in channels["dThroat"]]),
-        "Grain mass [g]": _per_grain("mass [g]", channels["mass"], 1e3),
-        "Mass flow [kg/s]": _per_grain("ṁ [kg/s]", channels["massFlow"]),
-        "Mass flux [kg/(m²·s)]": _per_grain("G [kg/(m²·s)]", channels["massFlux"]),
-        "Regression [mm]": _per_grain("web burned [mm]",
-                                      channels["regression"], 1e3),
-        "Web left [mm]": _per_grain("web left [mm]", channels["web"], 1e3),
+        "Pressure": _single(f"Pc [{pressure_unit}]",
+                            [prefs.from_si("pressure", p)
+                             for p in channels["pressure"]]),
+        "Thrust": _single(f"F [{force_unit}]",
+                          [prefs.from_si("force", f) for f in channels["force"]]),
+        "Burn area": _single(f"Ab [{prefs.area_label()}]", ab_disp),
+        "Kn": _single("Kn [-]", channels["kn"]),
+        "Exit pressure": _single(f"Pe [{pressure_unit}]",
+                                 [prefs.from_si("pressure", p)
+                                  for p in channels["exitPressure"]]),
+        "Throat growth": _single(f"\u0394D throat [{length_unit}]",
+                                 [prefs.from_si("length", d)
+                                  for d in channels["dThroat"]]),
+        "Grain mass": _per_grain(f"mass [{mass_unit}]", channels["mass"],
+                                 1.0 / prefs.si_per_unit("mass")),
+        "Mass flow": _per_grain("\u1e41 [kg/s]", channels["massFlow"]),
+        "Mass flux": _per_grain("G [kg/(m\u00b2\u00b7s)]", channels["massFlux"]),
+        "Regression": _per_grain(f"web burned [{length_unit}]",
+                                 channels["regression"],
+                                 1.0 / prefs.si_per_unit("length")),
+        "Web left": _per_grain(f"web left [{length_unit}]", channels["web"],
+                               1.0 / prefs.si_per_unit("length")),
     }
 
 
@@ -124,6 +140,10 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.resize(1500, 900)   # window title is set by _update_title below
+
+        # Unit preferences persist per user, not per motor; adopt them before
+        # any LengthSpin exists so inputs are born rendering the saved unit.
+        units.preferences.load()
 
         self.motor_panel = MotorPanel()
         self.plot_panel = PlotPanel()
@@ -237,6 +257,15 @@ class MainWindow(QMainWindow):
         add("&Import openMotor .ric...", self.document.import_ric, resets=True)
         add("&Export openMotor .ric...", self.document.export_ric)
 
+        edit_menu = self.menuBar().addMenu("&Edit")
+        preferences_action = QAction("&Preferences...", self)
+        preferences_action.triggered.connect(
+            lambda: PreferencesDialog(self).exec())
+        edit_menu.addAction(preferences_action)
+        library_action = QAction("Propellant &library...", self)
+        library_action.triggered.connect(self.motor_panel.open_propellant_editor)
+        edit_menu.addAction(library_action)
+
     def _load_action(self, operation):
         """Run a document load (New/Open/Import) and, if it actually loaded,
         drop any in-progress run so the panels start clean under the new motor."""
@@ -339,13 +368,15 @@ class MainWindow(QMainWindow):
         series = _series_from_channels(channels, throat_diameter)
         self.plot_panel.set_data(channels["time"], series, _DEFAULT_CHANNEL)
 
-        # The stats panel keeps its SI history contract.
-        ab_column = [v * 1e-4 for v in series["Burn area [cm²]"]["columns"][0]]
+        # The stats panel keeps its SI history contract; rebuild Ab in SI
+        # rather than un-converting the display series.
+        ab_si = [kn * math.pi / 4.0 * (throat_diameter + dth) ** 2
+                 for kn, dth in zip(channels["kn"], channels["dThroat"])]
         self._history = {
             "t": list(channels["time"]),
             "pc": list(channels["pressure"]),
             "thrust": list(channels["force"]),
-            "ab": ab_column,
+            "ab": ab_si,
         }
 
         meta = dict(self._stats_meta or {})
@@ -393,9 +424,12 @@ class MainWindow(QMainWindow):
         )
         if self.viz_panel is not None:
             self.viz_panel.set_grid(grid, outer_radius=cfg["params"].outer_radius)
+        prefs = units.preferences
+        labels = (f"Pc [{prefs.label('pressure')}]",
+                  f"F [{prefs.label('force')}]",
+                  f"Ab [{prefs.area_label()}]", "Kn [-]")
         self.plot_panel.begin_run(
-            {name: _single(label) for name, label in zip(
-                _3D_SERIES, ("Pc [MPa]", "F [N]", "Ab [cm²]", "Kn [-]"))},
+            {name: _single(label) for name, label in zip(_3D_SERIES, labels)},
             _DEFAULT_CHANNEL)
         self.stats_panel.clear()
         self._run_engine = "3d"
@@ -444,11 +478,12 @@ class MainWindow(QMainWindow):
     def _on_step_done(self, result):
         self._step_count += 1
         at = self._stats_meta["at"] if self._stats_meta else 0.0
+        prefs = units.preferences
         self.plot_panel.append_sample(result["t"], {
-            "Pressure [MPa]": result["pc"] / 1e6,
-            "Thrust [N]": result["thrust"],
-            "Burn area [cm²]": result["ab"] * 1e4,
-            "Kn [-]": result["ab"] / at if at else 0.0,
+            "Pressure": prefs.from_si("pressure", result["pc"]),
+            "Thrust": prefs.from_si("force", result["thrust"]),
+            "Burn area": prefs.area_from_si(result["ab"]),
+            "Kn": result["ab"] / at if at else 0.0,
         })
         for key in ("t", "pc", "thrust", "ab"):
             self._history[key].append(result[key])

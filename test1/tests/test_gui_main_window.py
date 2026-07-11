@@ -105,7 +105,7 @@ def test_a_zero_d_run_crosses_the_worker_thread_end_to_end(app, window, engine):
     assert _pump_until(app, lambda: panel.start_button.isEnabled()), \
         "sim0d_done never came back from the worker thread"
     assert window.plot_panel.sample_count() > 30
-    assert max(window.plot_panel.series("Pressure [MPa]")[0]) > 1.0
+    assert max(window.plot_panel.series("Pressure")[0]) > 1.0
     assert window._history["ab"][1] > 0.0
     # the stats tab is populated (its export button arms only on real data)
     assert window.stats_panel._export_btn.isEnabled()
@@ -144,8 +144,8 @@ def test_per_grain_channels_carry_one_column_per_grain(app, window):
     window.start()
     assert _pump_until(app, lambda: panel.start_button.isEnabled())
 
-    assert len(window.plot_panel.series("Regression [mm]")) == 2
-    assert len(window.plot_panel.series("Pressure [MPa]")) == 1
+    assert len(window.plot_panel.series("Regression")) == 2
+    assert len(window.plot_panel.series("Pressure")) == 1
 
 
 def test_the_channel_combo_switches_the_plot(app, window):
@@ -155,8 +155,8 @@ def test_the_channel_combo_switches_the_plot(app, window):
     assert _pump_until(app, lambda: panel.start_button.isEnabled())
 
     plot = window.plot_panel
-    assert plot.selected() == "Pressure [MPa]"
-    plot.combo.setCurrentText("Web left [mm]")
+    assert plot.selected() == "Pressure"
+    plot.combo.setCurrentText("Web left")
     app.processEvents()
     assert plot.ax.get_ylabel() == "web left [mm]"
 
@@ -166,11 +166,11 @@ def test_live_axes_only_ever_expand():
     must grow in headroom jumps rather than refitting on every sample."""
     from rocket_sim.gui.plot_panel import PlotPanel
     plot = PlotPanel()
-    plot.begin_run({"Pressure [MPa]": {"label": "Pc", "columns": [[]],
-                                       "legend": [None]}}, "Pressure [MPa]")
+    plot.begin_run({"Pressure": {"label": "Pc", "columns": [[]],
+                                       "legend": [None]}}, "Pressure")
     limits = []
     for i, value in enumerate([1.0, 2.0, 1.5, 1.9, 1.2, 0.8]):
-        plot.append_sample(0.05 * (i + 1), {"Pressure [MPa]": value})
+        plot.append_sample(0.05 * (i + 1), {"Pressure": value})
         limits.append((plot.ax.get_xlim()[1], plot.ax.get_ylim()[1]))
     # never shrinks ...
     for (x0, y0), (x1, y1) in zip(limits, limits[1:]):
@@ -191,7 +191,7 @@ def test_the_transient_engine_reads_lower_than_quasi_steady(app, window):
         panel.engine_combo.setCurrentIndex(panel.engine_combo.findData(engine))
         window.start()
         assert _pump_until(app, lambda: panel.start_button.isEnabled())
-        peaks[engine] = max(window.plot_panel.series("Pressure [MPa]")[0])
+        peaks[engine] = max(window.plot_panel.series("Pressure")[0])
     drop = 1.0 - peaks["0d_ode"] / peaks["0d_qs"]
     assert 0.005 < drop < 0.05
 

@@ -31,13 +31,16 @@ from PySide6.QtWidgets import (
 
 from rocket_sim import geometry
 from rocket_sim.grain_shapes import core_boundary_polylines
+from rocket_sim.fileio.propellants import load_user_propellants
+from rocket_sim.gui import units
 from rocket_sim.gui.editor_dialogs import ComponentDialog, edit_grain
 from rocket_sim.gui.grain_forms import (
     MM, draw_grain_cross_section, grain_summary, spin)
+from rocket_sim.gui.units import LengthSpin
 from rocket_sim.motor import (
     GrainSpec, MotorConfig, NozzleSpec, RsimExtras, SimSettings, default_motor)
-from rocket_sim.propellant import (
-    BUILTIN_PROPELLANTS, DEFAULT_PROPELLANT_NAME, get_propellant)
+from rocket_sim.gui.propellant_editor import PropellantEditor
+from rocket_sim.propellant import BUILTIN_PROPELLANTS, DEFAULT_PROPELLANT_NAME
 
 ENGINE_CHOICES = (
     ("3D level set", "3d"),
@@ -197,15 +200,25 @@ class MotorPanel(QWidget):
                 and self.ignition_mode_combo.itemData(index) == "partial")
         self.ignition_mode_combo.currentIndexChanged.connect(_on_ignition_mode_changed)
 
-        # Propellant
+        # Propellant: built-ins plus the user's own library (Step 5.4).
+        try:
+            self._user_propellants = {prop.name: prop
+                                      for prop in load_user_propellants()}
+            self._library_error = None
+        except ValueError as exc:
+            self._user_propellants = {}
+            self._library_error = str(exc)
         propellant_widget = QWidget()
         propellant_form = QFormLayout(propellant_widget)
         self.propellant_combo = QComboBox()
-        self.propellant_combo.addItems(sorted(BUILTIN_PROPELLANTS))
+        self.propellant_combo.addItems(self._propellant_names())
         self.propellant_combo.setCurrentText(DEFAULT_PROPELLANT_NAME)
         self.propellant_summary = QLabel("-")
         self.propellant_summary.setWordWrap(True)
+        self.edit_library_button = QPushButton("Edit library...")
+        self.edit_library_button.clicked.connect(self.open_propellant_editor)
         propellant_form.addRow("Propellant", self.propellant_combo)
+        propellant_form.addRow(self.edit_library_button)
         propellant_form.addRow(self.propellant_summary)
         self.propellant_combo.currentTextChanged.connect(self._update_propellant_summary)
         self._update_propellant_summary()
@@ -213,25 +226,25 @@ class MotorPanel(QWidget):
         # Chamber
         chamber_widget = QWidget()
         chamber_form = QFormLayout(chamber_widget)
-        self.chamber_inner_diameter = spin(2.0, 500.0, 60.0)
-        self.chamber_length = spin(1.0, 1000.0, 100.0)
-        chamber_form.addRow("Inner diameter (mm)", self.chamber_inner_diameter)
-        chamber_form.addRow("Length (mm)", self.chamber_length)
+        self.chamber_inner_diameter = LengthSpin(2.0, 500.0, 60.0)
+        self.chamber_length = LengthSpin(1.0, 1000.0, 100.0)
+        chamber_form.addRow("Inner diameter", self.chamber_inner_diameter)
+        chamber_form.addRow("Length", self.chamber_length)
 
         # Nozzle (+ the schematic meridional sketch)
         nozzle_widget = QWidget()
         nozzle_form = QFormLayout(nozzle_widget)
-        self.throat_diameter = spin(1.0, 100.0, 6.18)
-        self.exit_diameter = spin(1.0, 300.0, 15.14)
-        self.throat_length = spin(0.0, 100.0, 0.0)
+        self.throat_diameter = LengthSpin(1.0, 100.0, 6.18)
+        self.exit_diameter = LengthSpin(1.0, 300.0, 15.14)
+        self.throat_length = LengthSpin(0.0, 100.0, 0.0)
         self.conv_half_angle = spin(10.0, 80.0, 45.0, decimals=1)
         self.div_half_angle = spin(1.0, 45.0, 12.0, decimals=1)
         self.nozzle_efficiency = spin(0.50, 1.00, 1.00)
         self.discharge_coeff = spin(0.50, 1.20, 1.00)
         self.cstar_eff = spin(0.50, 1.00, 0.976, decimals=3)
-        nozzle_form.addRow("Throat diameter (mm)", self.throat_diameter)
-        nozzle_form.addRow("Exit diameter (mm)", self.exit_diameter)
-        nozzle_form.addRow("Throat length (mm)", self.throat_length)
+        nozzle_form.addRow("Throat diameter", self.throat_diameter)
+        nozzle_form.addRow("Exit diameter", self.exit_diameter)
+        nozzle_form.addRow("Throat length", self.throat_length)
         nozzle_form.addRow("Convergence half angle (deg)", self.conv_half_angle)
         nozzle_form.addRow("Divergence half angle (deg)", self.div_half_angle)
         nozzle_form.addRow("Nozzle efficiency", self.nozzle_efficiency)
@@ -303,11 +316,11 @@ class MotorPanel(QWidget):
         igniter = (f"igniter {self.igniter_mass.value():.1f} g"
                    if self.igniter_mass.value() > 0.0 else "no igniter")
         summaries = {
-            "Nozzle": (f"Nozzle — Ø{self.throat_diameter.value():.2f} → "
-                       f"{self.exit_diameter.value():.2f} mm"),
+            "Nozzle": (f"Nozzle — Ø{units.fmt_length_m(self.throat_diameter.value() * MM)}"
+                       f" → {units.fmt_length_m(self.exit_diameter.value() * MM)}"),
             "Propellant": f"Propellant — {self.propellant_combo.currentText()}",
-            "Chamber": (f"Chamber — Ø{self.chamber_inner_diameter.value():.0f} × "
-                        f"{self.chamber_length.value():.0f} mm"),
+            "Chamber": (f"Chamber — Ø{units.fmt_length_m(self.chamber_inner_diameter.value() * MM)}"
+                        f" × {units.fmt_length_m(self.chamber_length.value() * MM)}"),
             "Ignition": (f"Ignition — {self.ignition_mode_combo.currentData()}, "
                          f"{igniter}"),
             "Simulation": sim,
@@ -444,10 +457,53 @@ class MotorPanel(QWidget):
         self.igniter_burn_time.setEnabled(uses_igniter)
         self._refresh_component_summaries()
 
+    # -- propellant library (Step 5.4) --------------------------------------------
+
+    def _propellant_names(self):
+        return sorted(BUILTIN_PROPELLANTS) + sorted(self._user_propellants)
+
+    def propellant_by_name(self, name):
+        """Built-in or user propellant; the editor refuses name collisions,
+        so the two dicts are disjoint."""
+        if name in self._user_propellants:
+            return self._user_propellants[name]
+        return BUILTIN_PROPELLANTS[name]
+
+    def open_propellant_editor(self):
+        editor = PropellantEditor(list(self._user_propellants.values()), self)
+        editor.exec()
+        if editor.library_changed:
+            self.reload_user_propellants()
+
+    def reload_user_propellants(self):
+        """Re-read the library and rebuild the combo, keeping the selection
+        when it still exists (a deleted selection falls back to the default)."""
+        selected = self.propellant_combo.currentText()
+        try:
+            self._user_propellants = {prop.name: prop
+                                      for prop in load_user_propellants()}
+            self._library_error = None
+        except ValueError as exc:
+            self._library_error = str(exc)
+        self.propellant_combo.blockSignals(True)
+        self.propellant_combo.clear()
+        names = self._propellant_names()
+        self.propellant_combo.addItems(names)
+        self.propellant_combo.setCurrentText(
+            selected if selected in names else DEFAULT_PROPELLANT_NAME)
+        self.propellant_combo.blockSignals(False)
+        self._update_propellant_summary()
+        if self.propellant_combo.currentText() != selected:
+            self._mark_modified()
+
     # -- shared plumbing (propellant summary, dirty flag, grid readout, sketch) --
 
     def _update_propellant_summary(self):
-        prop = get_propellant(self.propellant_combo.currentText())
+        if self._library_error:
+            self.propellant_summary.setText(
+                "user propellant library unreadable:\n" + self._library_error)
+            return
+        prop = self.propellant_by_name(self.propellant_combo.currentText())
         lo = min(t.min_pressure for t in prop.tabs) / 1e6
         hi = max(t.max_pressure for t in prop.tabs) / 1e6
         tabs = "1 tab" if len(prop.tabs) == 1 else f"{len(prop.tabs)} tabs"
@@ -591,7 +647,7 @@ class MotorPanel(QWidget):
             grains=[GrainSpec(g.type, dict(g.properties), g.inhibited_ends)
                     for g in self._grains],
             nozzle=nozzle, settings=settings, rsim=rsim,
-            propellant=get_propellant(self.propellant_combo.currentText()))
+            propellant=self.propellant_by_name(self.propellant_combo.currentText()))
 
     def apply_motor_config(self, config):
         """Set every widget and the grain list from `config`. Returns warnings
@@ -632,13 +688,20 @@ class MotorPanel(QWidget):
             self.ignition_mode_combo.setCurrentIndex(mode_index)
         self.ignition_height_pct.setValue(rsim.ignition_height_pct)
 
-        if config.propellant.name in BUILTIN_PROPELLANTS:
+        known = (config.propellant.name in BUILTIN_PROPELLANTS
+                 or config.propellant.name in self._user_propellants)
+        if known:
             self.propellant_combo.setCurrentText(config.propellant.name)
+            if self.propellant_by_name(config.propellant.name) != config.propellant:
+                warnings.append(
+                    f"the document's {config.propellant.name!r} data differs "
+                    "from the library's; the next run and save use the "
+                    "LIBRARY version")
         else:
             warnings.append(
-                f"propellant {config.propellant.name!r} is not built in; the "
-                f"combo still shows {self.propellant_combo.currentText()!r} "
-                "(user propellants arrive in Phase 5.4)")
+                f"propellant {config.propellant.name!r} is not in the library; "
+                f"the combo still shows {self.propellant_combo.currentText()!r} "
+                "(the document itself keeps its own full propellant data)")
 
         self._apply_chamber(config)
         self._refresh_component_summaries()

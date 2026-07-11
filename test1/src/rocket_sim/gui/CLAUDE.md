@@ -63,7 +63,27 @@ directly.
   property and ric.py refuses to write one). A shape offered without a
   validator accepted impossible geometry once; a test pins the sets equal.
 
-## Motor document (Step 5.1)
+## Units & the propellant library (Step 5.4)
+- SI everywhere except the glass. `units.preferences` (module singleton,
+  persisted to the user config dir — never into the motor document) holds the
+  per-quantity selection; `LengthSpin` STORES millimeters always and only
+  renders the active unit via textFromValue/valueFromText, so a unit switch
+  cannot move a stored value (test-pinned bit-exact round trip). Length
+  fields use LengthSpin; angles/efficiencies/seconds/grams keep the plain
+  `spin`. The psi factor is openMotor's own 6895.
+- Plot channel KEYS are unit-less ("Pressure", not "Pressure [MPa]") — they
+  are combo entries and must survive a unit switch; units live in axis
+  labels, minted per run. Inputs re-render immediately on a preference
+  change; plots/statistics pick units up on the NEXT run (the preferences
+  dialog says so).
+- The propellant combo merges `BUILTIN_PROPELLANTS` (read-only reference
+  data) with the user library (`fileio/propellants.py`, YAML in the config
+  dir). `propellant_editor.PropellantEditor` clones/edits/deletes user
+  entries and refuses built-in names; Save validates through the same
+  Propellant/PropellantTab constructors the engines use. The motor DOCUMENT
+  always embeds its propellant in full, so a .rsim opens on a machine
+  without the library — a name found in the library but with different data
+  loads with a warning that the LIBRARY version wins on the next run/save.
 - `document.MotorDocument` is the File menu's controller: it owns the current
   `.rsim` path and an unsaved-changes flag, runs the dialogs, and drives the
   panel through its adapters (duck-typed: 5.2 swapped ParamPanel for

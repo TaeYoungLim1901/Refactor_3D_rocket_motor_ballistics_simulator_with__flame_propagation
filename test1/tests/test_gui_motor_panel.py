@@ -160,7 +160,7 @@ def test_list_mutations_mark_the_panel_dirty_and_reorder(panel):
 
 def test_grain_summary_reads_like_a_drawing_callout():
     grain = default_motor().grains[0]
-    assert grain_summary(grain) == "bates  Ø60×100 mm"
+    assert grain_summary(grain) == "bates  Ø60.00 mm×100.00 mm"
 
 
 # -- motor panel: engine handling ------------------------------------------------

@@ -168,7 +168,7 @@ def test_a_non_builtin_propellant_is_reported_and_the_combo_is_left_alone(panel)
     config.propellant = dataclasses.replace(config.propellant, name="My Custom KNSB")
     before = panel.propellant_combo.currentText()
     warnings = panel.apply_motor_config(config)
-    assert any("not built in" in w for w in warnings)
+    assert any("not in the library" in w for w in warnings)
     assert panel.propellant_combo.currentText() == before
 
 

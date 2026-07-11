@@ -4,7 +4,12 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: **Step 5.4** (추진제 편집기 + 단위 환경설정)
+## ▶ 다음에 할 일: **Step 5.4 USER 게이트** → 통과 시 Step 5.5
+
+**5.4 코딩 완료, GUI 확인 대기**: Edit 메뉴에 Preferences(단위: mm/in/m · MPa/psi/Pa · N/lbf ·
+g/kg/lb — 사용자 요청)와 Propellant library(내장 읽기전용 + 사용자 추진제 CRUD + r(P) 미리보기).
+확인 항목: Preferences에서 in/psi 선택 → 입력칸 즉시 in 표시(저장값 불변), 런 후 플롯/통계가
+psi/lbf, 추진제 복제→수정→저장→콤보 반영→런.
 
 **Phase 4 완료**, 5.1·5.2 게이트 통과(레이아웃 재작업 2회 — 단일 열 고정 + 폭 측정 기반 — 사용자 확인).
 **5.3 코딩 완료, GUI 확인 대기**: 서브플롯별 채널 콤보(2×2 유지; 0D는 per-grain 포함 11채널),
@@ -36,7 +41,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 `burnout_web_thres = 2.54e-5`, 종료는 피크 추력의 0.1%, 첫 샘플 `force = 0`,
 `mass` 채널의 한 스텝 지연, `FmmGrain.faceArea`의 savgol 평활.
 
-현재 상태: 테스트 **374개 통과**, 3D 골든 3종(4.5에서 재생성) + openMotor 골든 10종.
+현재 상태: 테스트 **386개 통과**, 3D 골든 3종(4.5에서 재생성) + openMotor 골든 10종.
 
 ## 상태 체크리스트
 
@@ -66,7 +71,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 5.1 | 문서 컨트롤러 + 메뉴바 + **.ric 실물 상호운용** | M | USER | ✅ 확인됨 | |
 | 5.2 | 단일 창 전환 + run_0d 워커 경로 + 그레인 리스트 | L | USER | ✅ **← GUI 확인 대기** | |
 | 5.3 | 채널 셀렉터 + 타임 슬라이더 (그레인 이미지는 게이트에서 컷) | M | USER | ✅ 확인됨 | |
-| 5.4 | 추진제 편집기 + 단위 환경설정 | M | USER | ⬜ | |
+| 5.4 | 추진제 편집기 + 단위 환경설정 (SI/imperial) | M | USER | ✅ **← GUI 확인 대기** | |
 | 5.5 | Undo/Redo + Theory/About + CSV/ENG export (+.bsx 선택) | M | USER | ⬜ | |
 | 6.1 | 실측 오버레이 + a/n·c*eff 특성화 | M | USER | ⬜ | |
 | 6.2 | two-phase 손실 + σp 온도 민감도 | M | USER | ⬜ | |
@@ -667,8 +672,19 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   regression 채널 값**(map의 level set이 그 web에서의 연소 윤곽이라는 regression2d 자체 구성).
   물리 무영향(표시용 맵은 물리가 안 읽음). **함정**: web_map은 [x,y]("ij") 인덱싱 — imshow/contour에
   `.T`+`origin="lower"` 필수, 아니면 비대칭 포트(moon/C)가 거울상. 테스트 374개. **Gate: USER**.
-- **5.4 (M)** 추진제 편집기(내장 읽기전용 + 사용자 추진제 영속, 탭 테이블 + r(P) 미리보기 그래프) +
-  `units.py`/`preferences_dialog.py`(Pa/MPa/psi, N/lbf, kg/g/lb, m/mm/in). **Gate: USER**.
+- **5.4 (M, 완료)** 추진제 편집기 + 단위 환경설정. **원칙: SI는 유리(glass)까지만** — 엔진·문서·.rsim·골든은
+  전부 SI 불변, 단위는 표시 경계에서만.
+  `gui/units.py`: `UnitPreferences`(모듈 싱글턴, config dir의 preferences.yaml에 영속 — 모터 문서에는
+  절대 안 들어감; 단위는 사람의 취향이지 모터의 속성이 아니다) + `LengthSpin`(**항상 mm 저장**,
+  textFromValue/valueFromText로 활성 단위만 렌더 — 단위 전환이 저장값을 비트 하나도 못 건드림, 테스트 고정).
+  psi 환산 6895 = openMotor 자신의 상수(우리 psi 표시값 = openMotor 표시값).
+  플롯 채널 **키는 무단위**("Pressure") — 콤보 항목이라 단위 전환을 견뎌야 함; 단위는 축 라벨에만, 런마다 발행.
+  입력칸은 즉시 재렌더, 플롯/통계는 다음 런부터(다이얼로그가 명시). stats_panel 압력/추력/역적/질량/길이 단위화.
+  `fileio/propellants.py`: 사용자 라이브러리 YAML(문서는 추진제를 통째로 내장하므로 라이브러리 없는 머신에서도
+  .rsim이 동일하게 열림). `gui/propellant_editor.py`: 내장 읽기전용(clone-to-edit), 사용자 CRUD, 탭 테이블,
+  r(P) 미리보기(테이블 숫자 그대로 — 오타가 곡선 단절로 보임), 저장 검증은 엔진과 같은
+  Propellant/PropellantTab 생성자. 동명 추진제의 문서-라이브러리 데이터 불일치는 경고(다음 런/저장은
+  라이브러리 우선). Edit 메뉴: Preferences... / Propellant library.... 테스트 386개. **Gate: USER**.
 - **5.5 (M)** Undo/Redo(Edit 메뉴), Help→Theory 다이얼로그(theory_panel 임베드)+About(openMotor 크레딧),
   `fileio/csv_export.py`(채널+그레인 셀렉터; stats_panel.write_csv 헤드리스 호출 보존) + `fileio/eng.py`
   (RASP 헤더+추력쌍 ≤32점 데시메이션+역적 등급 문자). `.bsx`는 선택적 후속 S 커밋(드롭 가능, D6). **Gate: USER**.

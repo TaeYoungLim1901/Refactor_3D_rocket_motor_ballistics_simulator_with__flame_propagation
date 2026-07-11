@@ -38,6 +38,7 @@ from rocket_sim.grain_shapes import (
     core_boundary_polylines,
     load_dxf_core_polygon,
 )
+from rocket_sim.gui.units import LengthSpin, fmt_length_m
 from rocket_sim.motor import GRAIN_TYPES, INHIBITED_ENDS, GrainSpec
 
 MM = 1.0e-3
@@ -49,6 +50,9 @@ SHAPE_ORDER = ("bates", "star", "finocyl", "moon", "xcore", "cgrain",
 
 
 def spin(lo, hi, default, decimals=2):
+    """A plain spin box for the NON-length quantities (angles, efficiencies,
+    counts of seconds, grams). Length fields use units.LengthSpin, which
+    stores millimeters and renders the active length unit."""
     box = QDoubleSpinBox()
     box.setRange(lo, hi)
     box.setDecimals(decimals)
@@ -114,82 +118,82 @@ class GrainForm(QWidget):
         self.shape_combo.addItems(SHAPE_ORDER)
         form.addRow("Shape", self.shape_combo)
 
-        self.outer_diameter = spin(2.0, 400.0, 60.0)
-        self.length = spin(1.0, 500.0, 100.0)
-        form.addRow("Outer diameter (mm)", self.outer_diameter)
-        form.addRow("Length (mm)", self.length)
+        self.outer_diameter = LengthSpin(2.0, 400.0, 60.0)
+        self.length = LengthSpin(1.0, 500.0, 100.0)
+        form.addRow("Outer diameter", self.outer_diameter)
+        form.addRow("Length", self.length)
 
         # -- per-shape stacks, one page per SHAPE_ORDER entry -----------------
         self.bates_stack = QWidget()
         bates_form = QFormLayout(self.bates_stack)
-        self.core_diameter = spin(1.0, 380.0, 20.0)
-        bates_form.addRow("Core diameter (mm)", self.core_diameter)
+        self.core_diameter = LengthSpin(1.0, 380.0, 20.0)
+        bates_form.addRow("Core diameter", self.core_diameter)
 
         self.star_stack = QWidget()
         star_form = QFormLayout(self.star_stack)
-        self.star_core_diameter = spin(1.0, 380.0, 16.0)
-        self.star_point_diameter = spin(1.0, 390.0, 36.0)
+        self.star_core_diameter = LengthSpin(1.0, 380.0, 16.0)
+        self.star_point_diameter = LengthSpin(1.0, 390.0, 36.0)
         self.star_points = QSpinBox()
         self.star_points.setRange(3, 12)
         self.star_points.setValue(5)
-        self.star_fillet_radius = spin(0.0, 50.0, 0.0)
-        star_form.addRow("Core diameter (mm)", self.star_core_diameter)
-        star_form.addRow("Star point diameter (mm)", self.star_point_diameter)
+        self.star_fillet_radius = LengthSpin(0.0, 50.0, 0.0)
+        star_form.addRow("Core diameter", self.star_core_diameter)
+        star_form.addRow("Star point diameter", self.star_point_diameter)
         star_form.addRow("Number of points", self.star_points)
-        star_form.addRow("Fillet radius (mm)", self.star_fillet_radius)
+        star_form.addRow("Fillet radius", self.star_fillet_radius)
 
         self.finocyl_stack = QWidget()
         finocyl_form = QFormLayout(self.finocyl_stack)
-        self.fin_core_diameter = spin(1.0, 380.0, 20.0)
+        self.fin_core_diameter = LengthSpin(1.0, 380.0, 20.0)
         self.fin_count = QSpinBox()
         self.fin_count.setRange(1, 16)
         self.fin_count.setValue(6)
-        self.fin_width = spin(0.5, 100.0, 4.0)
-        self.fin_length = spin(0.5, 190.0, 10.0)
-        finocyl_form.addRow("Core diameter (mm)", self.fin_core_diameter)
+        self.fin_width = LengthSpin(0.5, 100.0, 4.0)
+        self.fin_length = LengthSpin(0.5, 190.0, 10.0)
+        finocyl_form.addRow("Core diameter", self.fin_core_diameter)
         finocyl_form.addRow("Fin count", self.fin_count)
-        finocyl_form.addRow("Fin width (mm)", self.fin_width)
-        finocyl_form.addRow("Fin length (mm)", self.fin_length)
+        finocyl_form.addRow("Fin width", self.fin_width)
+        finocyl_form.addRow("Fin length", self.fin_length)
 
         self.moon_stack = QWidget()
         moon_form = QFormLayout(self.moon_stack)
-        self.moon_core_diameter = spin(1.0, 380.0, 20.0)
-        self.moon_core_offset = spin(0.0, 190.0, 4.0)
-        moon_form.addRow("Core diameter (mm)", self.moon_core_diameter)
-        moon_form.addRow("Core offset (mm)", self.moon_core_offset)
+        self.moon_core_diameter = LengthSpin(1.0, 380.0, 20.0)
+        self.moon_core_offset = LengthSpin(0.0, 190.0, 4.0)
+        moon_form.addRow("Core diameter", self.moon_core_diameter)
+        moon_form.addRow("Core offset", self.moon_core_offset)
 
         self.xcore_stack = QWidget()
         xcore_form = QFormLayout(self.xcore_stack)
-        self.xcore_slot_width = spin(0.5, 100.0, 8.0)
-        self.xcore_slot_length = spin(1.0, 390.0, 40.0)
-        xcore_form.addRow("Slot width (mm)", self.xcore_slot_width)
-        xcore_form.addRow("Slot length (mm)", self.xcore_slot_length)
+        self.xcore_slot_width = LengthSpin(0.5, 100.0, 8.0)
+        self.xcore_slot_length = LengthSpin(1.0, 390.0, 40.0)
+        xcore_form.addRow("Slot width", self.xcore_slot_width)
+        xcore_form.addRow("Slot length", self.xcore_slot_length)
 
         self.cgrain_stack = QWidget()
         cgrain_form = QFormLayout(self.cgrain_stack)
-        self.cgrain_slot_width = spin(0.5, 100.0, 8.0)
-        self.cgrain_slot_offset = spin(-190.0, 190.0, 0.0)
-        cgrain_form.addRow("Slot width (mm)", self.cgrain_slot_width)
-        cgrain_form.addRow("Slot offset (mm)", self.cgrain_slot_offset)
+        self.cgrain_slot_width = LengthSpin(0.5, 100.0, 8.0)
+        self.cgrain_slot_offset = LengthSpin(-190.0, 190.0, 0.0)
+        cgrain_form.addRow("Slot width", self.cgrain_slot_width)
+        cgrain_form.addRow("Slot offset", self.cgrain_slot_offset)
 
         self.dgrain_stack = QWidget()
         dgrain_form = QFormLayout(self.dgrain_stack)
-        self.dgrain_slot_offset = spin(0.5, 190.0, 15.0)
-        dgrain_form.addRow("Flat face offset (mm)", self.dgrain_slot_offset)
+        self.dgrain_slot_offset = LengthSpin(0.5, 190.0, 15.0)
+        dgrain_form.addRow("Flat face offset", self.dgrain_slot_offset)
 
         self.rodtube_stack = QWidget()
         rodtube_form = QFormLayout(self.rodtube_stack)
-        self.rod_diameter = spin(1.0, 380.0, 16.0)
-        self.tube_bore_diameter = spin(2.0, 390.0, 32.0)
-        rodtube_form.addRow("Rod diameter (mm)", self.rod_diameter)
-        rodtube_form.addRow("Tube bore diameter (mm)", self.tube_bore_diameter)
+        self.rod_diameter = LengthSpin(1.0, 380.0, 16.0)
+        self.tube_bore_diameter = LengthSpin(2.0, 390.0, 32.0)
+        rodtube_form.addRow("Rod diameter", self.rod_diameter)
+        rodtube_form.addRow("Tube bore diameter", self.tube_bore_diameter)
 
         self.conical_stack = QWidget()
         conical_form = QFormLayout(self.conical_stack)
-        self.conical_fwd_diameter = spin(1.0, 380.0, 16.0)
-        self.conical_aft_diameter = spin(1.0, 380.0, 28.0)
-        conical_form.addRow("Forward core diameter (mm)", self.conical_fwd_diameter)
-        conical_form.addRow("Aft core diameter (mm)", self.conical_aft_diameter)
+        self.conical_fwd_diameter = LengthSpin(1.0, 380.0, 16.0)
+        self.conical_aft_diameter = LengthSpin(1.0, 380.0, 28.0)
+        conical_form.addRow("Forward core diameter", self.conical_fwd_diameter)
+        conical_form.addRow("Aft core diameter", self.conical_aft_diameter)
 
         # An end burner is a solid cylinder burning on one face: no extra
         # parameters beyond diameter and length, and no inhibitedEnds either
@@ -443,10 +447,11 @@ class GrainForm(QWidget):
 
 
 def grain_summary(grain):
-    """One list-row description: '1. BATES  Ø60×100 mm' style."""
+    """One list-row description, in the active length unit:
+    'bates  Ø60.00 mm×100.00 mm' / 'bates  Ø2.362 in×3.937 in'."""
     params = grain.to_params()
-    text = (f"{grain.type}  Ø{params.outer_radius * 2e3:.0f}"
-            f"×{params.length * 1e3:.0f} mm")
+    text = (f"{grain.type}  Ø{fmt_length_m(params.outer_radius * 2.0)}"
+            f"×{fmt_length_m(params.length)}")
     if grain.inhibited_ends != "Neither" and grain.type != "endburner":
         text += f"  [inhibited: {grain.inhibited_ends}]"
     return text

@@ -75,7 +75,7 @@ def main():
     pump(app, lambda: panel.start_button.isEnabled(), 60.0,
          "sim0d_done never came back")
     assert window.plot_panel.sample_count() > 30
-    pc = window.plot_panel.series("Pressure [MPa]")[0]
+    pc = window.plot_panel.series("Pressure")[0]
     print(f"0D run returned {window.plot_panel.sample_count()} samples, "
           f"peak Pc {max(pc):.3f} MPa")
 
