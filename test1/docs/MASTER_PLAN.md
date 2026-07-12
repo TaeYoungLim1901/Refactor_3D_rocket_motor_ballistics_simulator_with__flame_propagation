@@ -137,8 +137,8 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 6.2 | two-phase 손실 + σp 온도 민감도 | M | USER | ✅ 확인됨 | 42a683f |
 | 6.3 | 케이스/하드웨어 모듈 | M | USER | ✅ 확인됨 (3D탭 채움 a57fe9b 포함) | 8d51e01 |
 | 6.4a | RocketCEA 스파이크 (타임박스) | S | headless | ✅ **가능** — cp314 휠 존재, KNSB Tc 1595K 검증 | |
-| 6.4b | 테이블 기반 열화학 | M | USER | ✅ **← GUI 확인 대기** | |
-| 7.1 | ChamberModel+GrainState3D 추출 (비트 동일) | L | headless | ⬜ | |
+| 6.4b | 테이블 기반 열화학 | M | USER | ✅ 확인됨 (편집기 테이블 ab0bd61 포함) | fa18913 |
+| 7.1 | ChamberModel+GrainState3D 추출 (비트 동일) | L | headless | ✅ 골든 비트동일 | |
 | 7.2 | motor3d.py 다중 그레인 3D | L | USER | ⬜ | |
 | 7.3 | quasi-1D g_inlet 체인 (erosive 시) | M | headless | ⬜ | |
 | 7.4 | 다중 그레인 3D 시각화 | M | USER | ⬜ | |

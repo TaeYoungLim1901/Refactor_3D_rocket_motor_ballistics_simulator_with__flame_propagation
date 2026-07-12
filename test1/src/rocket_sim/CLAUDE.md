@@ -178,6 +178,21 @@ radial distance and stays bit-identical), and `regression2d.GrainRegressionMap`.
 `sdf_from_mask_2d` survives only for `core_boundary_polylines`, a display path.
 Never seed a level set from it.
 
+## ChamberModel / GrainState3D (Step 7.1 — the multi-grain seam)
+- `SimulationState` is now a COMPOSITION: one `ChamberModel` (gas state,
+  tab machinery, ODE, thrust, blowdown, igniter) + one `GrainState3D` (phi,
+  grid, ignition field, profile cache, Heaviside solid volume, slivers).
+  Every numeric expression was moved VERBATIM and the goldens pin
+  bit-identity — treat both components as frozen physics, same as the old
+  monolith.
+- The public attribute surface survives via read-only property delegates on
+  SimulationState (`pc`, `phi`, `m_prop`, `_burn_started`, ...). Do not
+  assign to those names on the wrapper; state changes go through component
+  methods (`chamber.integrate`, `grain.advance`, ...).
+- ChamberModel is grain-agnostic on purpose: it consumes (m_gen, Ab, Vc,
+  v_dot) from whoever sums them. motor3d (7.2) composes ONE chamber with a
+  LIST of GrainState3D, each on its own grid.
+
 ## Two-phase / grain-temperature corrections (Step 6.2)
 - `Propellant` grew psi (condensed mass fraction), cs (condensed-phase
   specific heat), sigma_p and t_ref; `RsimExtras.grain_temp` (K) is the soak
