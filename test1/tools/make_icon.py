@@ -98,6 +98,24 @@ def render(px):
     return Image.fromarray(np.clip(small, 0, 255).astype(np.uint8), "RGBA")
 
 
+def _resize_rgba(img, size):
+    """LANCZOS resize that premultiplies alpha first. A plain RGBA resize
+    averages the RGB values hidden UNDER transparent pixels into the edge
+    pixels -- a halo in whatever color the invisible background happens to
+    be. Same premultiply/unpremultiply the star render() below does."""
+    arr = np.asarray(img, dtype=np.float64)
+    a = arr[..., 3:4] / 255.0
+    pre = arr.copy()
+    pre[..., :3] *= a
+    small = np.asarray(
+        Image.fromarray(np.clip(pre, 0, 255).astype(np.uint8), "RGBA")
+        .resize(size, Image.LANCZOS), dtype=np.float64)
+    sa = small[..., 3:4] / 255.0
+    small[..., :3] = np.divide(small[..., :3], sa,
+                               out=np.zeros_like(small[..., :3]), where=sa > 0)
+    return Image.fromarray(np.clip(small, 0, 255).astype(np.uint8), "RGBA")
+
+
 def frames_from_image(path):
     """One frame per icon size from a user-supplied raster image. Non-square
     input is padded to square with transparency -- padding cannot destroy a
@@ -109,7 +127,7 @@ def frames_from_image(path):
     if side < SIZES[0]:
         print(f"note: {Path(path).name} is {img.width}x{img.height} px; "
               f"upscaling to {SIZES[0]} -- a >= {SIZES[0]} px source is sharper")
-    return [square.resize((s, s), Image.LANCZOS) for s in SIZES]
+    return [_resize_rgba(square, (s, s)) for s in SIZES]
 
 
 def main():
