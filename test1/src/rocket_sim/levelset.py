@@ -52,32 +52,40 @@ def levelset_step_band(phi, dx, dy, dz, dt, F, inhibited_mask, band_i, band_j, b
             continue
         f_local = F[i, j, k]
 
+        # Out-of-bounds one-sided differences are LINEARLY EXTRAPOLATED (the
+        # ghost node continues the field's slope), not set to zero. Zeroing
+        # them pinned any front lying on a domain boundary: a grain's end
+        # faces sit exactly on the z=0 / z=length planes (extrude_and_cap
+        # makes phi = 0 there), and with dzm = 0 the F >= 0 Godunov branch
+        # takes gz = max(max(dzm,0)^2, min(dzp,0)^2) = 0 -- dzp is positive
+        # (solid ahead) so it is discarded -- giving |grad phi| = 0. The end
+        # face could not regress. See the module docstring.
         if i > 0:
             dxm = (phi[i, j, k] - phi[i - 1, j, k]) / dx
         else:
-            dxm = 0.0
+            dxm = (phi[i + 1, j, k] - phi[i, j, k]) / dx
         if i < nx - 1:
             dxp = (phi[i + 1, j, k] - phi[i, j, k]) / dx
         else:
-            dxp = 0.0
+            dxp = (phi[i, j, k] - phi[i - 1, j, k]) / dx
 
         if j > 0:
             dym = (phi[i, j, k] - phi[i, j - 1, k]) / dy
         else:
-            dym = 0.0
+            dym = (phi[i, j + 1, k] - phi[i, j, k]) / dy
         if j < ny - 1:
             dyp = (phi[i, j + 1, k] - phi[i, j, k]) / dy
         else:
-            dyp = 0.0
+            dyp = (phi[i, j, k] - phi[i, j - 1, k]) / dy
 
         if k > 0:
             dzm = (phi[i, j, k] - phi[i, j, k - 1]) / dz
         else:
-            dzm = 0.0
+            dzm = (phi[i, j, k + 1] - phi[i, j, k]) / dz
         if k < nz - 1:
             dzp = (phi[i, j, k + 1] - phi[i, j, k]) / dz
         else:
-            dzp = 0.0
+            dzp = (phi[i, j, k] - phi[i, j, k - 1]) / dz
 
         if f_local >= 0.0:
             gx = max(max(dxm, 0.0) ** 2, min(dxp, 0.0) ** 2)

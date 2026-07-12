@@ -1,12 +1,65 @@
 # rocket_sim core physics — editing rules
 
 ## Do not touch
-- `levelset.py` `@njit` kernels (`levelset_step_band`, `_max_abs_over_band`).
+- `levelset.py` `@njit` kernels (`levelset_step_band`, `_max_abs_over_band`)
+  — with ONE settled exception, the boundary stencil (Step 7.5, below). The
+  interior scheme is frozen.
 - `geometry.py` marching-cubes A_b pipeline (`compute_burning_surface_*`) —
   it is accurate: on an exact analytic SDF it measures Ab to within 0.3%.
 - `quasi1d.py`, `ignition.py` internals (parameter pass-through is fine).
 - `levelset.reinitialize` must stay sub-cell accurate. Never reintroduce an
   EDT of the sign mask (see below).
+
+## The end faces could not regress (Step 7.5 — fixed, don't undo)
+`levelset_step_band` set the OUT-OF-BOUNDS one-sided difference to zero. The
+grain's end faces lie exactly ON the z = 0 / z = length planes — that is what
+`extrude_and_cap` builds, `phi = min(phi_2d, min(z, L-z))` — and those planes
+are the domain boundary. At k = 0 the F >= 0 Godunov branch then read
+
+    gz = max(max(dzm, 0)^2, min(dzp, 0)^2) = max(0, 0) = 0
+
+because dzm was 0 and dzp is POSITIVE (solid ahead), so `min(dzp, 0)` threw it
+away. Every neighbour in that plane is also phi = 0, so gx = gy = 0 as well:
+`|grad phi| = 0` and **the boundary node never moved.** Measured: the face was
+frozen for the first 3 mm of web and then lagged permanently by ~4 mm, while
+the core wall — in the grid interior — tracked the commanded web to 0.013 mm.
+That control is what localized the defect to the boundary.
+
+The grain therefore never shortened, so the core's lateral area
+`2 pi (rc + w) * L_eff` stayed too big (L_eff = 79 mm at w = 19.3 mm, against
+61.4 mm exact). `A_b` ran from −0.4% at w=0 to **+27%** by burnout, peak A_b
++15%, and the 3D engine's peak Pc sat **+17% over `0d_ode`**. It was also NOT
+monotone in the voxel size: whether `ceil(L/voxel)*voxel == L` decided whether
+the AFT face landed on the boundary plane too, so the physics answer depended
+on a rounding accident (+9.1 / +16.3 / +9.2% at 1.5 / 1.0 / 0.7 mm).
+
+Fixed by LINEAR EXTRAPOLATION of the ghost node (`dzm := dzp` at k = 0), which
+is exactly the value a signed-distance field takes continuing into the gas.
+Radial boundary cells are all inhibited (`r >= 1.15 R > OD`, from the grid
+margin) so x/y are unaffected in practice; the symmetric treatment is there
+because nothing guarantees that forever.
+
+    end-face tracking error   -4 mm    -> -0.002 mm
+    peak A_b vs analytic      +15.1%   -> +2.0%
+    3D peak Pc vs 0d_ode      +17%     -> +1.4%   (and monotone in the grid)
+
+Goldens moved: peak Pc **−16.6 / −16.3 / −12.8%**, impulse **+0.73 / +0.56 /
++0.65%**, burn time −3.7 / −3.7 / −2.2%. **The impulse barely moving is the
+correct signature** — `It = <c* Cf / g0> * (mass ejected)` and the loaded grain
+burns exactly once either way. What was wrong was the burn's distribution IN
+TIME, not its total. (Same lesson as Step 4.4: pressure and impulse are
+different claims.) `mass_consumed / m_prop` went 0.99 -> 1.00034 and Isp per kg
+consumed vs ejected converged, 134.3/136.8 s -> 135.2/135.6 s.
+
+`tests/test_endface_regression.py` pins all three layers: the face tracks the
+web, `A_b(w)` matches the closed-form BATES, and the kernel advances a front
+sitting on the k=0 plane. The analytic BATES is an exact reference here, not an
+approximation — eikonal erosion of the rectangle [rc, R] x [0, L] by radius w
+is [rc + w, R] x [w, L − w], corners intact.
+
+The residual 3D-vs-0D impulse gap (−2.8% at 0.7 mm) is voxel discretization
+plus sliver removal (2% of the mass), and it converges with the grid. Not a
+defect.
 
 ## Mass conservation (Steps 1.5–1.7) — three fixes, do not undo any
 `SimulationState.mass_balance_ratio` = generated / consumed must stay within
@@ -213,6 +266,18 @@ Never seed a level set from it.
   normally; every other grain spreads from its seed-facing end plus
   (axial distance)/v_flame. Erosive runs per grain with zero inlet flux
   until 7.3 chains g_inlet.
+- **The seed IS global to the stack — this gets misread, so here is the
+  measurement.** On 2 x 100 mm BATES at 0%, the aft grain's `Ab` is exactly
+  0.000 until t = 0.70 s (= 100 mm / v_flame 0.15 m/s = 0.667 s), and it then
+  lights AT ITS OWN FORWARD FACE — the only face the flame can arrive at. So
+  every grain does appear to light "from its 0% end", and that is correct, not
+  a per-grain seed. The bug signature would be a seed ring in the MIDDLE of
+  each grain at 50%; instead a 50% seed lands on the grain INTERFACE (forward
+  grain gets local_pct = 100, aft grain local_pct = 0). The flame is
+  continuous: grain k's aft end and grain k+1's forward end light at the same
+  instant, `length_k / v_flame`.
+  `full_core` is the thing that really does light every surface of every grain
+  at t=0 — it IGNORES the height field entirely (the GUI grays the widget).
 
 ## Two-phase / grain-temperature corrections (Step 6.2)
 - `Propellant` grew psi (condensed mass fraction), cs (condensed-phase
