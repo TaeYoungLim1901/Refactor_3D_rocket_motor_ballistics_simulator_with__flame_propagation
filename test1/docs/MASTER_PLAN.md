@@ -4,10 +4,18 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: **USER 최종 인수 게이트 (7.5 / 8.1 / 8.2)** — 코딩은 전 Phase 완료
+## ▶ 상태: **전 Phase(0–8) 완료, USER 최종 인수 통과 (2026-07-13)** — v1.0.0
 
-**전 Phase(0–8) 코딩 완료.** 495 테스트 통과, frozen selftest 11/11,
-`dist/RocketSim/RocketSim.exe` (806 MB, v1.0.0).
+507 테스트, frozen selftest 12/12, `dist/RocketSim/RocketSim.exe` (v1.0.0, 사용자 아이콘).
+게이트 피드백 전부 반영(아이콘 taskbar = frozen 창 아이콘이 한 번도 로드된 적 없던
+entry-script `__file__` 결함이 진짜 원인 — a72e9b8; export 실시간+end hold; Play 실시간).
+
+**포스트 릴리스 검증(사용자 지시: "공개 배포에 견딜 때까지")**: `tools/cross_engine_sweep.py`
+(9형상 × 3D↔0d_ode 상시 교차검증 하니스) + `docs/validation_report.md`. 요지: 완전 해상 형상
+(bates/conical/moon) **±0.8%**; 박핀 형상의 gap은 **sliver 모델의 의도된 차이**(3D 소각 처리 / 0D 완전
+연소 — 두 엔진이 현실을 bracket, GUI Statistics에 sliver 질량 노출); dgrain +13.8%→+3.3%(0.5 mm)
+**수렴 확인** = coherent breakthrough 해상도 요건(복셀 ≤ 최소 피처/5 권고). z_seed 스냅 결함(음수
+t_hinge) 수정. 온보딩은 `docs/ARCHITECTURE.md`(모델 무관).
 
 **게이트 3건을 한 번에 확인하면 끝난다** — `dist\RocketSim\RocketSim.exe` 실행 후:
 1. **7.5** — 3D 런 1회. peak Pc가 이전보다 **약 13% 낮게** 나오는 게 정상(GUI 기본 Nakka 모터:
@@ -213,9 +221,9 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 7.2 | motor3d.py 다중 그레인 3D | L | USER | ✅ 확인됨 (0d 5% 기준 철회 — 헤더 참조) | 1efbe47 |
 | 7.3 | quasi-1D g_inlet 체인 (erosive 시) | M | headless | ✅ OFF 비트동일 | |
 | 7.4 | 다중 그레인 3D 시각화 | M | USER | ✅ 확인됨 (점화 지적은 실측 반증 — 헤더 참조) | 7552be5 |
-| **7.5** | **level-set 경계조건 결함 수정** (끝면 고착 → 3D↔0D +17%→+1.4%; 골든 재생성) | **M** | **USER** | ✅ **← GUI 확인 대기** | bde7074 |
-| 8.1 | PyInstaller onedir 빌드 (+`--selftest` 11종) | L | USER | ✅ **← exe 실행 확인 대기** (py3.14 리스크 무효; export 결함 1건 발견·수정) | 29f9cbc + 4318c3a |
-| 8.2 | 아이콘/버전/README/최종 스위프 | S | USER | ✅ **← 최종 인수 대기** (495 테스트, frozen 11/11) | |
+| **7.5** | **level-set 경계조건 결함 수정** (끝면 고착 → 3D↔0D +17%→+1.4%; 골든 재생성) | **M** | **USER** | ✅ 확인됨 | bde7074 |
+| 8.1 | PyInstaller onedir 빌드 (+`--selftest`) | L | USER | ✅ 확인됨 (export 3건 + Play 실시간 후속 반영) | 29f9cbc+4318c3a+91ea1f5+1e7cefd+d11a2c9 |
+| 8.2 | 아이콘/버전/README/최종 스위프 | S | USER | ✅ **최종 인수 통과** (오리 아이콘 8535402; taskbar 원인 = entry-script `__file__` a72e9b8) | bafc801+2adb615 |
 
 ---
 

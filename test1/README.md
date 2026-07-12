@@ -74,8 +74,11 @@ tables otherwise) · 3D burnback animation export.
   **round-off**; map-based grains to **≤1.6% on impulse, ≤1 step on burn time**.
   See [`docs/parity_report.md`](docs/parity_report.md), which also documents where
   we deliberately *diverge* and why.
-- The 3D and 0D engines now agree on peak pressure to **~1%**, and converge under
-  grid refinement.
+- The 3D and 0D engines agree on peak pressure to **≤1%** on fully-resolved
+  geometry (BATES/conical/moon), and converge under grid refinement. Where they
+  differ more (thin-fin shapes), the difference is a *stated modeling choice* —
+  3D writes off structurally-failed slivers, 0D burns them, and the two bracket
+  reality. Per-shape numbers: [`docs/validation_report.md`](docs/validation_report.md).
 - Erosive burning is **off by default**: the Lenoir–Robillard coefficients are
   uncalibrated placeholders and no published KNSB fit was found. It is a flag, not
   a claim.
@@ -98,7 +101,10 @@ goldens; no openMotor code is vendored here. Credit and thanks.
 
 ## Development
 
-`docs/MASTER_PLAN.md` is the binding plan and the status table.
+**Start with [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** — the module map,
+the three engines, and the invariants that caused real bugs when violated.
+`docs/MASTER_PLAN.md` is the binding plan and the status table;
+`docs/validation_report.md` is the standing cross-engine consistency check.
 `CLAUDE.md` (root, `src/rocket_sim/`, `src/rocket_sim/gui/`, `tests/`) carry the
 editing rules and the pitfalls that already cost someone a day.
 
