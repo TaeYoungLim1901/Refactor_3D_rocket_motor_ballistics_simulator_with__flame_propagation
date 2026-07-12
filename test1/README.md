@@ -90,6 +90,18 @@ tables otherwise) · 3D burnback animation export.
   authority.** Sizing a case from a simulated MEOP without a proof test is how
   people get hurt.
 
+## License
+
+**MIT** — see [`LICENSE`](../LICENSE) at the repository root. In particular:
+the simulation results come with no warranty of any kind, and (see the accuracy
+section above) are not a substitute for testing.
+
+openMotor (GPLv3) is *not* incorporated: it is driven as a black box by the
+gitignored comparison harness, its equations were reimplemented from public
+physics, and only propellant data values — facts, not expression — were taken
+(MASTER_PLAN decision D8). This codebase therefore carries no GPL obligation
+and can be MIT.
+
 ## Credit
 
 Burn-rate, density and thermochemistry data for the KN- propellants follow
