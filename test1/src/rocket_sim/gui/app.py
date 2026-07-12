@@ -20,6 +20,16 @@ def main():
     if "--selftest" in sys.argv[1:]:
         from rocket_sim import selftest
         sys.exit(selftest.run_selftest())
+    if sys.platform == "win32":
+        # Give the process an explicit taskbar identity. Without one, Windows
+        # identifies the window by heuristics and may reuse a CACHED identity
+        # for this exe path -- including its old icon, which is exactly what
+        # the 8.2 gate saw: Explorer showed the new icon (it reads the exe
+        # resource directly) while the taskbar kept the previous one. Must be
+        # called before any window exists.
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "rocket_sim.RocketSim")
     levelset.numba_warmup()
     app = QApplication(sys.argv)
     # Title-bar / Alt-Tab / running-taskbar icon, and the only icon a
