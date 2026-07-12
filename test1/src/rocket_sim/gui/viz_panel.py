@@ -14,8 +14,8 @@ from pathlib import Path
 import pyvista as pv
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSlider,
-    QVBoxLayout, QWidget,
+    QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMessageBox,
+    QProgressDialog, QPushButton, QSlider, QVBoxLayout, QWidget,
 )
 from pyvistaqt import QtInteractor
 
@@ -138,25 +138,28 @@ class VizPanel(QWidget):
         self._show_status(f"Building animation... 0/{len(self._meshes)}")
         QTimer.singleShot(0, self._build_next_chunk)
 
+    def _merged_mesh(self, phis):
+        """One stacked mesh from one phi per slot (origins shifted by each
+        grain's axial offset). A single grain yields the un-merged mesh."""
+        parts = []
+        for (meta, z_offset, od), phi in zip(self._slots, phis):
+            dx, dy, dz, (x0, y0, z0) = meta
+            mesh = animation.frame_to_mesh(
+                phi, dx, dy, dz, origin=(x0, y0, z0 + z_offset), outer_radius=od)
+            if mesh is not None and mesh.n_points > 0:
+                parts.append(mesh)
+        if not parts:
+            return pv.UnstructuredGrid()
+        if len(parts) == 1:            # the single-grain path, exactly as before
+            return parts[0]
+        return pv.merge(parts)
+
     def _build_next_chunk(self):
         if self._slots is None:
             return
         end = min(self._build_i + BUILD_CHUNK, len(self._meshes))
         for i in range(self._build_i, end):
-            parts = []
-            for (meta, z_offset, od), cache in zip(self._slots, self._caches):
-                dx, dy, dz, (x0, y0, z0) = meta
-                mesh = animation.frame_to_mesh(
-                    cache.phis[i], dx, dy, dz,
-                    origin=(x0, y0, z0 + z_offset), outer_radius=od)
-                if mesh is not None and mesh.n_points > 0:
-                    parts.append(mesh)
-            if not parts:
-                self._meshes[i] = pv.UnstructuredGrid()
-            elif len(parts) == 1:      # the single-grain path, exactly as before
-                self._meshes[i] = parts[0]
-            else:
-                self._meshes[i] = pv.merge(parts)
+            self._meshes[i] = self._merged_mesh([c.phis[i] for c in self._caches])
         self._build_i = end
         self._show_status(f"Building animation... {end}/{len(self._meshes)}")
         if end < len(self._meshes):
@@ -263,28 +266,72 @@ class VizPanel(QWidget):
 
     # --- export ---
 
+    def burn_duration(self):
+        """Simulated seconds the cached frames span (0.0 if nothing cached)."""
+        if not self._caches or len(self._caches[0]) < 2:
+            return 0.0
+        times = self._caches[0].times
+        return float(times[-1] - times[0])
+
     def export_animation(self):
+        """Write the burnback out as a video.
+
+        The frames are re-rendered from SIMULATED TIME, not replayed one-per-
+        macro-step: the user picks how many seconds of video the burn should
+        take, and animation.phi_at interpolates the level set onto that grid. It
+        used to write exactly one frame per macro step at a fixed 30 fps, which
+        made the playback speed `30 * dt_macro` -- 1.45x real time on the
+        defaults, so the last fifth of the burn flew past in a fifth of a second
+        and the video looked like it ended before burnout. It did not; it was
+        just too fast to see.
+        """
         if not self._meshes:
             QMessageBox.information(self, "Export video",
                                     "Run a simulation first, then export.")
+            return
+        burn = self.burn_duration()
+        duration, ok = QInputDialog.getDouble(
+            self, "Export animation",
+            f"The burn takes {burn:.2f} s.\n"
+            f"Video length (s) — the same value plays it back in real time:",
+            value=round(burn, 2) or 1.0, minValue=0.2, maxValue=120.0, decimals=2)
+        if not ok:
             return
         path, _ = QFileDialog.getSaveFileName(
             self, "Export animation", "burnback.mp4",
             "MP4 video (*.mp4);;Animated GIF (*.gif)")
         if not path:
             return
+
         was_playing = self._play_timer.isActive()
         self._play_timer.stop()
         self.play_button.setText("Play")
+
+        times = animation.export_times(self._caches[0], duration)
+        progress = QProgressDialog("Rendering frames...", "Cancel", 0,
+                                   len(times), self)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
         try:
+            meshes = []
+            for i, t in enumerate(times):
+                progress.setValue(i)
+                if progress.wasCanceled():
+                    return
+                meshes.append(self._merged_mesh(
+                    [animation.phi_at(c, t) for c in self._caches]))
+            progress.setValue(len(times))
             animation.export_meshes(
-                self._meshes, path, fps=PLAYBACK_FPS,
+                meshes, path, fps=animation.EXPORT_FPS,
                 camera_position=self.plotter.camera_position)
-            QMessageBox.information(self, "Export video",
-                                    f"Saved {len(self._meshes)} frames to\n{path}")
+            QMessageBox.information(
+                self, "Export video",
+                f"Saved {len(meshes)} frames ({duration:.2f} s at "
+                f"{animation.EXPORT_FPS} fps, {burn / duration:.2f}x real time)"
+                f"\nto {path}")
         except Exception as exc:  # surface ffmpeg-missing / write errors cleanly
             QMessageBox.warning(self, "Export failed", str(exc))
         finally:
+            progress.close()
             if was_playing:
                 self._play_timer.start()
                 self.play_button.setText("Pause")

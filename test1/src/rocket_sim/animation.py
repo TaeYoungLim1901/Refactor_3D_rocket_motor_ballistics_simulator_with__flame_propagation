@@ -20,6 +20,7 @@ GUI glue (play/pause/slider widgets, the QTimer playback clock) lives in
 gui/viz_panel.py and only calls into this module.
 """
 
+import bisect
 import os
 from dataclasses import dataclass, field
 
@@ -29,6 +30,12 @@ from rocket_sim.viewer import phi_to_solid_volume
 
 MOVIE_EXTS = (".mp4", ".mov", ".avi", ".mkv")
 GIF_EXTS = (".gif",)
+
+# A GIF stores each frame's delay in CENTISECONDS, so only frame rates that
+# divide 100 survive the round trip. 30 fps is 3.33 cs, which every writer has
+# to round -- and that rounding is itself the judder. 25 fps is 4 cs exactly,
+# and is fine for H.264 too.
+EXPORT_FPS = 25
 
 
 @dataclass
@@ -63,6 +70,48 @@ def frame_to_mesh(phi, dx, dy, dz, origin=(0.0, 0.0, 0.0), outer_radius=None):
     playback path and the standalone viewer share the exact same extraction).
     Returns None if nothing solid remains."""
     return phi_to_solid_volume(phi, dx, dy, dz, origin=origin, outer_radius=outer_radius)
+
+
+def phi_at(cache, t):
+    """The level-set field at SIMULATED time `t`, linearly interpolated between
+    the cached macro steps.
+
+    This exists because video time and `dt_macro` are different things and had
+    been silently welded together: one cached frame per macro step, written at a
+    fixed 30 fps, makes the playback speed exactly `30 * dt_macro` -- 1.45x on
+    the defaults. The speed of the animation was an accident of a physics
+    parameter.
+
+    Interpolating is not a cosmetic trick. The front advances by `phi -= r*dt`,
+    so across one macro step (typically half a cell of travel) phi is very nearly
+    linear in t, and the zero level of `(1-a)*phi0 + a*phi1` lands between the
+    two fronts, monotonically. Without it, stretching a 52-frame burn over a
+    longer video can only HOLD each frame, which stutters -- the count of
+    DISTINCT states is what makes motion look smooth, and dt_macro is chosen for
+    the physics, not for the eye.
+    """
+    times = cache.times
+    if not times:
+        raise ValueError("empty frame cache")
+    if t <= times[0]:
+        return cache.phis[0]
+    if t >= times[-1]:
+        return cache.phis[-1]
+    i = bisect.bisect_right(times, t) - 1
+    t0, t1 = times[i], times[i + 1]
+    if t1 <= t0:                       # guard: blowdown can repeat a timestamp
+        return cache.phis[i]
+    a = (t - t0) / (t1 - t0)
+    return (1.0 - a) * cache.phis[i] + a * cache.phis[i + 1]
+
+
+def export_times(cache, duration, fps=EXPORT_FPS):
+    """The simulated times to render so that `duration` seconds of video cover
+    the whole cached burn. `duration` equal to the cached span is real time."""
+    if len(cache) < 2:
+        return list(cache.times)
+    n = max(2, int(round(duration * fps)))
+    return list(np.linspace(cache.times[0], cache.times[-1], n))
 
 
 def build_meshes(cache, dx, dy, dz, origin=(0.0, 0.0, 0.0), outer_radius=None,

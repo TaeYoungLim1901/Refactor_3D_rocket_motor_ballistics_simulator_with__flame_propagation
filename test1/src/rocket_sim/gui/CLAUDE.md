@@ -27,10 +27,30 @@ never touches numpy/VTK state directly.
 - VizPanel renders SLOTS: `set_grids([(grid, z_offset, outer_radius), ...])`
   forward-to-aft, one FrameCache per slot; `set_grid` wraps a one-slot stack
   (pre-7.4 callers untouched). `cache_frame` takes one phi per slot (a bare
-  array = one slot); build merges the per-slot meshes (origins shifted by
-  z_offset) into one stacked mesh per frame -- the single-grain path yields
-  the identical un-merged mesh. Worker payloads carry `phis` (one per
-  grain) beside the legacy `phi` key (append-only contract).
+  array = one slot); `_merged_mesh` merges the per-slot meshes (origins shifted
+  by z_offset) into one stacked mesh -- the single-grain path yields the
+  identical un-merged mesh. Worker payloads carry `phis` (one per grain) beside
+  the legacy `phi` key (append-only contract).
+
+## Video time is NOT dt_macro (8.1 gate follow-up)
+The exporter wrote one frame per macro step at a fixed 30 fps, so playback speed
+was `30 * dt_macro` — **an accident of a physics parameter**. On the defaults
+that is 1.45x real time: a 2.5 s burn became a 1.7 s video whose last fifth went
+by in 0.2 s, and the gate report was "the mp4 ends before combustion finishes".
+It did not — every frame was there, 99.4% consumed in the last one. It was too
+fast to see.
+
+- `export_animation` asks for a **video length in seconds** (default = the burn's
+  own duration = real time) and renders from SIMULATED time via
+  `animation.phi_at`, which linearly interpolates phi between macro steps. That
+  is why a longer video is *smoother* rather than *held*: 52 macro steps become
+  185 distinct states at 3x slow. Legitimate, not a trick — the front advances by
+  `phi -= r*dt`, so phi really is near-linear across one (sub-cell) step.
+- `animation.EXPORT_FPS = 25`, not 30. **A GIF stores frame delays in
+  centiseconds**, so 1/30 s = 3.33 cs cannot be represented; every writer rounds
+  it, and that rounding *is* the "choppy". 1/25 s = 4 cs exactly.
+- Playback (the slider, `_meshes`) still uses one mesh per macro step. Only
+  export resamples. Don't weld them back together.
 
 ## VTK is lazy (Step 5.2) — keep it that way
 - `main_window` does NOT import viz_panel at module level. The 3D View tab
