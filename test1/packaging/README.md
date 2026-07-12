@@ -68,6 +68,16 @@ landmines, and the selftest steps on all of them deliberately:
   before the window appears).
 - **The thermochem tables resolve through `Path(__file__).parents[1]/"data"`.**
   That path only exists if the spec maps them to `rocket_sim/data` exactly.
+- **The ENTRY SCRIPT's `__file__` is `_MEIPASS/app.py` — the top of the bundle,
+  not `rocket_sim/gui/`.** Package modules keep a correct `__file__` frozen
+  (that is why the thermochem pattern above works); the entry script alone does
+  not. The runtime window icon was resolved from the entry script's `__file__`
+  and silently pointed at a nonexistent file — QIcon does not raise, so the
+  window had no icon and the taskbar showed a fallback while Explorer (reading
+  the exe resource) showed the right one. Resolve shipped assets through a
+  **package** anchor (`paths.PACKAGE_ROOT`), never from the entry script, and
+  note the selftest check rasterizes the icon rather than testing existence —
+  being in the bundle was never the claim; being *found at runtime* is.
 - **VTK's Python surface is dynamically imported.** `collect_all("vtkmodules")`.
 
 ### The imageio failure, and why the error message lied

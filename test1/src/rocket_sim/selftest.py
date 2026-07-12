@@ -167,6 +167,26 @@ def _qt():
     return f"PySide6 {PySide6.__version__}"
 
 
+@check("runtime window icon resolves and loads (entry-script __file__ trap)")
+def _window_icon():
+    # The icon file being IN the bundle is not the claim -- the claim is that
+    # the path gui/app.py computes at runtime finds it. It once did not: the
+    # entry script's __file__ is _MEIPASS/app.py (the top of the bundle), so
+    # a parents[1] path resolved to a nonexistent file, QIcon silently held
+    # nothing, and the taskbar showed a fallback icon while Explorer -- which
+    # reads the exe resource -- showed the right one. This check uses the
+    # same package-anchored path app.py now uses, and actually rasterizes it.
+    from PySide6.QtGui import QIcon
+    from PySide6.QtWidgets import QApplication
+    from rocket_sim import paths
+    icon_file = paths.PACKAGE_ROOT / "data" / "icon.png"
+    assert icon_file.exists(), f"window icon missing at {icon_file}"
+    app = QApplication.instance() or QApplication([])  # noqa: F841 -- pixmap needs it
+    pixmap = QIcon(str(icon_file)).pixmap(32)
+    assert not pixmap.isNull(), f"{icon_file} exists but does not load as an icon"
+    return f"{icon_file.name} -> {pixmap.width()}x{pixmap.height()} px"
+
+
 @check("MainWindow constructs (the whole GUI import graph)")
 def _main_window():
     # The checks above would all pass on a bundle that is missing a hidden

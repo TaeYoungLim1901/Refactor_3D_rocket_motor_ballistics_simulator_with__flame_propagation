@@ -7,12 +7,11 @@ a human clicking through it. See rocket_sim/selftest.py.
 """
 
 import sys
-from pathlib import Path
 
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from rocket_sim import levelset
+from rocket_sim import levelset, paths
 from rocket_sim.gui.main_window import MainWindow
 
 
@@ -35,10 +34,17 @@ def main():
     # Title-bar / Alt-Tab / running-taskbar icon, and the only icon a
     # source-tree run has at all -- none of those read the exe resource
     # (that one, set in rocket_sim.spec, covers Explorer and pinned
-    # shortcuts). Both files come from tools/make_icon.py; QIcon on a
-    # missing file degrades to a null icon rather than raising.
-    app.setWindowIcon(QIcon(
-        str(Path(__file__).resolve().parents[1] / "data" / "icon.png")))
+    # shortcuts). Both files come from tools/make_icon.py.
+    #
+    # Resolved via the PACKAGE (paths.PACKAGE_ROOT), NOT via this script's
+    # __file__: PyInstaller runs the entry script with __file__ set to
+    # _MEIPASS/app.py -- the TOP of the bundle, not rocket_sim/gui/ -- so a
+    # parents[1]-of-__file__ path silently resolved to a nonexistent file in
+    # the frozen exe. QIcon does not raise on a missing file; the window
+    # simply had no icon and the taskbar showed a fallback while Explorer
+    # (reading the exe resource) showed the right one. Package modules'
+    # __file__ stays correct frozen; only the entry script's differs.
+    app.setWindowIcon(QIcon(str(paths.PACKAGE_ROOT / "data" / "icon.png")))
     window = MainWindow()
     window.show()
     sys.exit(app.exec())
