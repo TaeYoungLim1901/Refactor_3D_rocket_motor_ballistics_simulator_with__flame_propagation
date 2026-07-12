@@ -12,9 +12,16 @@
 **게이트 3건을 한 번에 확인하면 끝난다** — `dist\RocketSim\RocketSim.exe` 실행 후:
 1. **7.5** — 3D 런 1회. peak Pc가 이전보다 **약 13% 낮게** 나오는 게 정상(GUI 기본 Nakka 모터:
    8.02 → 6.94 MPa). 총역적·Delivered ISP는 거의 불변이어야 한다(이게 올바른 서명 — 아래 7.5 절).
-2. **8.1** — 3D View 체크 → 3D 시뮬 → **애니메이션 export (gif/mp4 둘 다)**. VTK 인터랙터는
-   실제 디스플레이가 필요해 selftest가 유일하게 못 덮는 부분.
-3. **8.2** — 아이콘/Help▸About 버전(1.0.0)/README.
+2. **8.1** — 3D View 체크 → 3D 시뮬 → Play(이제 실시간) → **애니메이션 export (gif/mp4 둘 다;
+   영상 길이 입력, 기본값 = 연소시간 = 실시간)**. VTK 인터랙터는 실제 디스플레이가 필요해
+   selftest가 유일하게 못 덮는 부분.
+3. **8.2** — 아이콘/Help▸About 버전(1.0.0)/README. 아이콘은 사용자 이미지로 교체 가능:
+   `python tools/make_icon.py --from 이미지.png` 후 재빌드(Explorer 아이콘 캐시 주의 — README).
+
+**게이트 후속 반영분**: export 1.45× 배속(=30fps×dt_macro, mp4가 "덜 탄 채 끝나는" 것처럼 보인 원인 —
+실제로는 99.4% 완주) → 길이 입력 + φ 시간보간 + 25fps(GIF는 centisecond 지연이라 30fps 표현 불가 = 끊김
+원인) 91ea1f5; **Play 버튼도 동일 결함** → wall-clock 실시간화 1e7cefd; 아이콘 `--from` + 런타임 창
+아이콘(`data/icon.png`, spec 무변경 — 기존 data 매핑에 편승) bafc801.
 
 **8.1 게이트에서 이미 결함 1건이 잡혔다**: 애니메이션 export가 exe에서 gif/mp4 둘 다 실패
 (소스에선 정상). 원인은 imageio가 **import 시점에 자기 dist-info 메타데이터를 읽는데**
