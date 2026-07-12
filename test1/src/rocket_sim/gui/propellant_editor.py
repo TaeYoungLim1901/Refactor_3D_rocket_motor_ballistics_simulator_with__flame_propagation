@@ -41,7 +41,6 @@ class PropellantEditor(QDialog):
     def __init__(self, user_propellants, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Propellant library")
-        self.resize(900, 520)
         self.library_changed = False
         # name -> Propellant for the user's entries; edited in place, written
         # wholesale on Save.
@@ -110,6 +109,17 @@ class PropellantEditor(QDialog):
         self.table = QTableWidget(0, len(_COLUMNS))
         self.table.setHorizontalHeaderLabels(list(_COLUMNS))
         self.table.itemChanged.connect(lambda *_: self._redraw_preview())
+        # The table must SHOW its rows: when the 6.2 physics fields joined
+        # the form above, the old fixed 520 px dialog squeezed it to about
+        # ONE visible row -- five generated tabs read as one (6.4b gate
+        # feedback). Minimum height = header + six data rows, measured off
+        # the widget's own metrics; a pixel literal would clip on other
+        # font/DPI scalings (the 5.2 lesson). Six covers every built-in
+        # (the largest ship five tabs) with one row of air.
+        self.table.setMinimumHeight(
+            self.table.horizontalHeader().sizeHint().height()
+            + 6 * self.table.verticalHeader().defaultSectionSize()
+            + 2 * self.table.frameWidth())
         right.addWidget(self.table, stretch=1)
 
         row_buttons = QHBoxLayout()
@@ -150,6 +160,10 @@ class PropellantEditor(QDialog):
 
         self._pressure_header()
         self._refresh_listing()
+        # Open at whatever the content actually needs (the minimums above
+        # push sizeHint up), never below the old footprint's width.
+        hint = self.sizeHint()
+        self.resize(max(980, hint.width()), hint.height())
 
     # -- library listing ---------------------------------------------------------
 

@@ -215,6 +215,29 @@ def test_the_editor_round_trips_the_twophase_fields(app):
     assert editor._build_propellant() == prop
 
 
+def test_the_editor_table_shows_every_builtin_tab_row(app):
+    """6.4b gate feedback: the 6.2 fields squeezed the tab table to ~one
+    visible row, so five generated tabs read as one. The table's minimum
+    height must fit the largest built-in (five tabs) entirely -- measured
+    from its own row metrics, not a pixel literal."""
+    from PySide6.QtCore import Qt
+    from rocket_sim.gui.propellant_editor import PropellantEditor
+    editor = PropellantEditor([])
+    matches = editor.listing.findItems("Nakka - KNSB  (built-in)",
+                                       Qt.MatchFlag.MatchExactly)
+    editor.listing.setCurrentItem(matches[0])
+    editor.show()
+    QApplication.processEvents()
+    table = editor.table
+    rows = table.rowCount()
+    assert rows >= 5                       # Nakka KNSB ships five tabs
+    row_h = table.verticalHeader().defaultSectionSize()
+    last_bottom = table.rowViewportPosition(rows - 1) + row_h
+    assert last_bottom <= table.viewport().height(), \
+        f"row {rows} ends at {last_bottom}px in a {table.viewport().height()}px viewport"
+    editor.close()
+
+
 def test_generate_tabs_from_thermochem_keeps_a_n(app, monkeypatch):
     """Step 6.4b: the editor's generate action refills the table with CEA
     k/T0/M per band while every band keeps the (a, n) of the tab that
