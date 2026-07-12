@@ -283,10 +283,8 @@ class MotorConfig:
                     AlertLevel.ERROR, AlertKind.CONSTRAINT,
                     "an end burner must be the forward-most grain",
                     f"grain {i + 1}"))
-        if self.rsim.engine == "3d" and len(self.grains) > 1:
-            alerts.append(SimAlert(
-                AlertLevel.ERROR, AlertKind.CONSTRAINT,
-                "the 3D engine simulates one grain (multi-grain 3D is Phase 7)"))
+        # Multi-grain 3D is supported since Step 7.2 (one grid per grain);
+        # the total voxel cost stays advisory per D11 (GUI confirmation).
         alerts.extend(self.nozzle.validate())
         alerts.extend(self.rsim.validate())
 

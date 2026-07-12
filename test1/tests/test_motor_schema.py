@@ -91,11 +91,11 @@ def test_nozzle_exit_must_exceed_the_throat():
     assert has_errors(motor.validate())
 
 
-def test_three_d_engine_rejects_a_grain_stack():
+def test_three_d_engine_accepts_a_grain_stack_since_7_2():
     motor = default_motor()
     motor.grains.append(motor.grains[0])
     assert motor.rsim.engine == "3d"
-    assert has_errors(motor.validate())
+    assert not has_errors(motor.validate())   # multi-grain 3D: Step 7.2
     motor.rsim.engine = "0d_qs"
     assert not has_errors(motor.validate())
 

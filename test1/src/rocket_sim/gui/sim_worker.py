@@ -16,6 +16,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from rocket_sim import sim0d
 from rocket_sim.ballistics import SimulationState
+from rocket_sim.motor3d import MotorSim3D
 from rocket_sim.regression2d import regression_for
 
 
@@ -60,22 +61,45 @@ class SimWorker(QObject):
 
     @Slot(dict)
     def configure(self, config):
-        self.sim = SimulationState(
-            config["shape"], config["params"], config["grid"],
-            config["ignition_height_pct"], config["At"], config["epsilon"],
-            mode=config.get("mode", "dynamic"),
-            ignition_mode=config.get("ignition_mode", "partial"),
-            propellant=config.get("propellant"),
-            erosive_enabled=config.get("erosive_enabled", False),
-            vc_extra=config.get("vc_extra", 0.0),
-            cd=config.get("cd", 1.0),
-            cstar_eff=config.get("cstar_eff", None),
-            nozzle_eff=config.get("nozzle_eff", 1.0),
-            div_angle_deg=config.get("div_angle_deg", 0.0),
-            throat_length=config.get("throat_length", 0.0),
-            igniter_mass=config.get("igniter_mass", 0.0),
-            igniter_burn_time=config.get("igniter_burn_time", 0.3),
-        )
+        grain_defs = config.get("grain_defs")
+        if grain_defs is not None and len(grain_defs) > 1:
+            # Step 7.2: a stack runs the multi-grain engine, which builds one
+            # grid per grain itself (main_window's single grid only feeds the
+            # viz panel, which renders stacks at 7.4).
+            self.sim = MotorSim3D(
+                grain_defs, config["voxel_size"],
+                config["At"], config["epsilon"],
+                mode=config.get("mode", "dynamic"),
+                ignition_mode=config.get("ignition_mode", "partial"),
+                ignition_height_pct=config["ignition_height_pct"],
+                propellant=config.get("propellant"),
+                erosive_enabled=config.get("erosive_enabled", False),
+                vc_extra=config.get("vc_extra", 0.0),
+                cd=config.get("cd", 1.0),
+                cstar_eff=config.get("cstar_eff", None),
+                nozzle_eff=config.get("nozzle_eff", 1.0),
+                div_angle_deg=config.get("div_angle_deg", 0.0),
+                throat_length=config.get("throat_length", 0.0),
+                igniter_mass=config.get("igniter_mass", 0.0),
+                igniter_burn_time=config.get("igniter_burn_time", 0.3),
+            )
+        else:
+            self.sim = SimulationState(
+                config["shape"], config["params"], config["grid"],
+                config["ignition_height_pct"], config["At"], config["epsilon"],
+                mode=config.get("mode", "dynamic"),
+                ignition_mode=config.get("ignition_mode", "partial"),
+                propellant=config.get("propellant"),
+                erosive_enabled=config.get("erosive_enabled", False),
+                vc_extra=config.get("vc_extra", 0.0),
+                cd=config.get("cd", 1.0),
+                cstar_eff=config.get("cstar_eff", None),
+                nozzle_eff=config.get("nozzle_eff", 1.0),
+                div_angle_deg=config.get("div_angle_deg", 0.0),
+                throat_length=config.get("throat_length", 0.0),
+                igniter_mass=config.get("igniter_mass", 0.0),
+                igniter_burn_time=config.get("igniter_burn_time", 0.3),
+            )
         self.dt_macro = config["dt_macro"]
         # Emit the t=0 state as a regular sample: plots/history/statistics
         # then start at the true initial condition (igniter seed pressure,

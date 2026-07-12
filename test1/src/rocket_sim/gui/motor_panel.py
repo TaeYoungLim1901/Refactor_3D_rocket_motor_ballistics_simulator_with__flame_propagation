@@ -648,15 +648,22 @@ class MotorPanel(QWidget):
         self._is_modified = False
 
     def grid_cost(self):
-        """3D-engine cost estimate for the FIRST grain (the 3D engine takes
-        one), including the playback frame cache."""
+        """3D-engine cost estimate SUMMED over the grain stack (one grid per
+        grain since 7.2), including the playback frame cache. dims shown are
+        the largest grain's."""
         if not self._grains:
             return geometry.estimate_grid_cost(0.03, 0.1, self.voxel_size.value() * MM)
-        params = self._grains[0].to_params()
-        return geometry.estimate_grid_cost(
-            params.outer_radius, params.length, self.voxel_size.value() * MM,
-            frame_count=int(self.max_time.value() / self.dt_macro.value()) + 1,
-        )
+        frames = int(self.max_time.value() / self.dt_macro.value()) + 1
+        costs = [geometry.estimate_grid_cost(
+                     g.to_params().outer_radius, g.to_params().length,
+                     self.voxel_size.value() * MM, frame_count=frames)
+                 for g in self._grains]
+        biggest = max(costs, key=lambda c: c.cells)
+        return geometry.GridCost(
+            dims=biggest.dims,
+            cells=sum(c.cells for c in costs),
+            solver_bytes=sum(c.solver_bytes for c in costs),
+            frame_bytes=sum(c.frame_bytes for c in costs))
 
     def _update_grid_readout(self):
         cost = self.grid_cost()

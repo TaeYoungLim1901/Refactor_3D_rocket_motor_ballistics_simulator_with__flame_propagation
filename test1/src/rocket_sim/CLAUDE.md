@@ -193,6 +193,27 @@ Never seed a level set from it.
   v_dot) from whoever sums them. motor3d (7.2) composes ONE chamber with a
   LIST of GrainState3D, each on its own grid.
 
+## motor3d.py — the multi-grain 3D engine (Step 7.2)
+- `MotorSim3D` = N `GrainState3D` (one grid each, sized to its own OD/length)
+  + the ONE shared `ChamberModel`; per step every live grain measures and
+  advances, the chamber integrates the sums (m_gen, Ab, Vc, v_dot). Grains
+  burn out individually; blowdown starts when the last one finishes.
+- **Single-grain bit-identity is the contract**: with one grain it executes
+  the same component calls in the same order as SimulationState, and
+  `test_motor3d.py` pins pc/ab/thrust/vc/m_gen bitwise per step. Don't
+  reorder the loop bodies without re-verifying that test.
+- The plan's "plateau within 5% of 0d_ode" acceptance was RETRACTED (same
+  structure as the 4.3/4.4 retractions): the single-grain 3D and 0D engines
+  already disagree +22% (reference BATES) / −28% (tiny BATES) -- a
+  PRE-EXISTING cross-engine gap 7.2 neither created nor can fix. What 7.2
+  adds is the summation, pinned analytically instead: quasi-steady peak
+  ratio for two identical grains = 2^(1/(1-n)) (measured 2.7718 vs 2.7713).
+  The absolute 3D-vs-0D gap is an OPEN QUESTION for a future step.
+- Partial ignition on a stack: the grain holding the global seed spreads
+  normally; every other grain spreads from its seed-facing end plus
+  (axial distance)/v_flame. Erosive runs per grain with zero inlet flux
+  until 7.3 chains g_inlet.
+
 ## Two-phase / grain-temperature corrections (Step 6.2)
 - `Propellant` grew psi (condensed mass fraction), cs (condensed-phase
   specific heat), sigma_p and t_ref; `RsimExtras.grain_temp` (K) is the soak

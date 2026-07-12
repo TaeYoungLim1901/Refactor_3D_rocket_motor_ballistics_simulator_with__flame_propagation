@@ -124,6 +124,11 @@ def worker_config_from_motor(config):
     return {
         "shape": grain.type,
         "params": grain.to_params(),
+        # The whole stack (Step 7.2): >1 entry routes SimWorker.configure to
+        # MotorSim3D, which builds one grid per grain itself. The legacy
+        # shape/params keys stay (append-only contract; single-grain path
+        # and the viz grid still read them).
+        "grain_defs": [(g.type, g.to_params()) for g in config.grains],
         "ignition_height_pct": config.rsim.ignition_height_pct,
         "At": config.nozzle.throat_area,
         "epsilon": config.nozzle.expansion_ratio,
@@ -705,11 +710,14 @@ class MainWindow(QMainWindow):
         self._history = {"t": [], "pc": [], "thrust": [], "ab": []}
         self._g_peak = 0.0
         params = cfg["params"]
+        envelope = sum(
+            math.pi * g.to_params().outer_radius**2 * g.to_params().length
+            for g in config.grains)
         self._stats_meta = {
             "at": cfg["At"],
             "epsilon": cfg["epsilon"],
-            "grain_length": params.length,
-            "chamber_volume": cfg["vc_extra"] + math.pi * params.outer_radius**2 * params.length,
+            "grain_length": sum(g.to_params().length for g in config.grains),
+            "chamber_volume": cfg["vc_extra"] + envelope,
             "propellant": cfg["propellant"],
             "hardware": self._hardware_meta(config),
         }

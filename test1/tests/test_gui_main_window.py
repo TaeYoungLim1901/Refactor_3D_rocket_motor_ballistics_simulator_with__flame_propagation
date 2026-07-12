@@ -484,18 +484,19 @@ def test_start_after_pause_resumes_the_same_solver(app, window):
     app.processEvents()
 
 
-def test_a_three_d_run_with_two_grains_is_refused_with_a_message(window, monkeypatch):
-    messages = []
-    monkeypatch.setattr(window_module.QMessageBox, "warning",
-                        staticmethod(lambda *a, **k: messages.append(a[2])))
+def test_a_three_d_stack_validates_and_routes_to_the_multi_grain_engine(window):
+    """Step 7.2 lifted the one-grain limit: a 3D stack passes validation and
+    its worker config carries the grain_defs the multi-grain engine takes."""
     panel = window.motor_panel
     panel._grains.append(panel._grains[0])
     panel._refresh_grain_list()
     panel.chamber_length.setValue(220.0)
     assert panel.engine() == "3d"
-    window.start()
-    assert messages and "one grain" in messages[0]
-    assert not window._running
+    config = window._validated_config()
+    assert config is not None                      # no refusal dialog
+    cfg = worker_config_from_motor(config)
+    assert len(cfg["grain_defs"]) == 2
+    assert cfg["grain_defs"][0][0] == "bates"
 
 
 def test_an_end_burner_on_the_three_d_engine_is_refused(window, monkeypatch):

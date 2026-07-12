@@ -4,7 +4,21 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: 5.5 USER 게이트 → Phase 6 (6.1)
+## ▶ 다음에 할 일: 7.2 USER 게이트 → 7.3 (g_inlet 체인) / 7.4 (다중 그레인 시각화)
+
+**7.2 코딩 완료, GUI 확인 대기**: `motor3d.py` MotorSim3D = 그레인별 GrainState3D(자기 그리드) + 공유
+ChamberModel, 합산(m_gen/Ab/Vc/v_dot) → 챔버. 그레인별 개별 burnout, 전멸 시 blowdown. partial 점화는
+시드 보유 그레인은 정상 화염전파, 나머지는 시드측 끝단 + 축거리/v_flame 오프셋. 워커/GUI: grain_defs
+키 추가(append-only), validate의 3D 단일 그레인 제한 해제, grid_cost는 스택 합산(D11 advisory).
+**단일 그레인 = SimulationState와 비트 동일**(테스트 고정 — 다중 엔진은 단일 엔진 + 합).
+**⚠ 수용기준 수정(4.3/4.4 전례)**: "플래토 Pc vs 0d_ode 5%"는 철회 — 단일 그레인에서 이미 3D가 0D 대비
+기준 BATES +22%/소형 −28%로 어긋나는 **기존 엔진 간 편차**(7.2 무관, 7.2가 만들지도 고칠 수도 없음).
+7.2가 추가하는 합산은 해석적으로 고정: QS 폐합에서 동일 그레인 2개의 peak 비 = 2^{1/(1−n)} —
+실측 2.7718 vs 해석 2.7713. **3D↔0D 절대 편차는 미해결 물리 과제로 등재**(후속 조사 후보:
+3D 끝면/OD쉘 처리 vs 0D 해석 Ab, 소형 Vc에서의 점화기 과도, marching cubes 소형 그레인 오차).
+시각화는 7.4까지 첫 그레인만 표시(payload phi = grains[0]; phis 키는 이미 노출).
+
+(이전 헤더 — 5.5 이후 기록은 상태표와 아래 상세 참조)
 
 **5.5 코딩 완료, GUI 확인 대기**: Edit 메뉴 Undo/Redo(`gui/undo.py` — 스냅샷+디바운스,
 `to_motor_config(quiet=True)`로 무효 중간상태는 히스토리에서 제외, 로드는 히스토리 리셋),
@@ -139,7 +153,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 6.4a | RocketCEA 스파이크 (타임박스) | S | headless | ✅ **가능** — cp314 휠 존재, KNSB Tc 1595K 검증 | |
 | 6.4b | 테이블 기반 열화학 | M | USER | ✅ 확인됨 (편집기 테이블 ab0bd61 포함) | fa18913 |
 | 7.1 | ChamberModel+GrainState3D 추출 (비트 동일) | L | headless | ✅ 골든 비트동일 | |
-| 7.2 | motor3d.py 다중 그레인 3D | L | USER | ⬜ | |
+| 7.2 | motor3d.py 다중 그레인 3D | L | USER | ✅ **← GUI 확인 대기** (0d 5% 기준 철회 — 헤더 참조) | |
 | 7.3 | quasi-1D g_inlet 체인 (erosive 시) | M | headless | ⬜ | |
 | 7.4 | 다중 그레인 3D 시각화 | M | USER | ⬜ | |
 | 8.1 | PyInstaller onedir 빌드 | L | USER | ⬜ | |

@@ -275,15 +275,19 @@ def test_exporting_a_ric_reports_openmotor_caveats(wired, tmp_path):
 
 
 def test_an_unrunnable_motor_still_opens_with_notes(wired, tmp_path):
-    """The user-gate bug: a document saved in an unrunnable state (here two
-    grains on the 3D engine -- saving does not run motor.validate) was REFUSED
-    on load, so the user's own file could never be reopened to fix it.
-    Validation gates Start, not Open."""
+    """The user-gate bug: a document saved in an unrunnable state (saving
+    does not run motor.validate) was REFUSED on load, so the user's own file
+    could never be reopened to fix it. Validation gates Start, not Open.
+    (The original unrunnable example -- two grains on 3D -- became legal at
+    Step 7.2; an end burner behind another grain is still an error.)"""
+    from rocket_sim import grain_shapes
+    from rocket_sim.motor import GrainSpec
     doc, panel, state = wired
-    panel._grains.append(default_motor().grains[0])
+    panel._grains.append(GrainSpec.from_params(
+        "endburner", grain_shapes.EndBurnerGrainParams(
+            outer_radius=0.030, length=0.050)))
     panel._refresh_grain_list()
     panel.chamber_length.setValue(220.0)
-    assert panel.engine() == "3d"
     state["save_path"] = str(tmp_path / "unrunnable.rsim")
     assert doc.save()
 
@@ -292,10 +296,10 @@ def test_an_unrunnable_motor_still_opens_with_notes(wired, tmp_path):
     state["open_path"] = state["save_path"]
     assert fresh.open()                              # loads, does not refuse
     assert len(fresh_panel.grains()) == 2
-    # ... and the problems arrived as a note naming the 3D one-grain limit.
+    # ... and the problems arrived as a note naming the constraint.
     assert state["info"]
     note_text = " ".join(str(arg) for call in state["info"] for arg in call)
-    assert "one grain" in note_text
+    assert "forward-most" in note_text
 
 
 def test_new_offers_to_save_and_can_be_cancelled(wired):
