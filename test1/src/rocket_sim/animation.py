@@ -82,8 +82,15 @@ def build_meshes(cache, dx, dy, dz, origin=(0.0, 0.0, 0.0), outer_radius=None,
     return meshes
 
 
+# 720x544, not 720x540: H.264 encodes in 16x16 macroblocks, and ffmpeg silently
+# RESAMPLES any dimension that is not a multiple of 16 (540 -> 544), so the .mp4
+# would not be the frames we rendered. Both axes divide by 16 here, so the
+# exported video is pixel-exact.
+_EXPORT_WINDOW = (720, 544)
+
+
 def export_meshes(meshes, path, fps=30, camera_position=None, background="white",
-                  color="tan", window_size=(720, 540)):
+                  color="tan", window_size=_EXPORT_WINDOW):
     """Write a sequence of pre-built meshes to an animation file (.gif or .mp4)
     using an off-screen pyvista plotter. Returns the written path.
 

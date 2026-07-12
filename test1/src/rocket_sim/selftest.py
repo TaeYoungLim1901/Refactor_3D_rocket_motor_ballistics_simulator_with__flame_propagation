@@ -31,6 +31,7 @@ output may be swallowed -- the EXIT CODE is the contract. build.ps1 checks it.
 """
 
 import math
+import pathlib
 import sys
 import time
 import traceback
@@ -119,6 +120,43 @@ def _vtk():
                          outer_radius=p.outer_radius)
     assert mesh is not None and mesh.n_points > 0, "no mesh extracted"
     return f"{mesh.n_points} points, volume {mesh.volume * 1e6:.1f} cm^3"
+
+
+@check("animation export (writes a real .gif AND a real .mp4)")
+def _export():
+    # The 8.1 gate found this the hard way: the bundle extracted meshes fine and
+    # then could not export either format. imageio resolves its WRITERS through
+    # a plugin registry -- dynamically, like skimage's lazy_loader -- so a bundle
+    # can import imageio and still have no gif writer. And mp4 needs the ffmpeg
+    # BINARY, which is useless advice to give someone running an exe ("pip
+    # install imageio-ffmpeg"), so it is shipped inside the bundle.
+    #
+    # Nothing short of writing both files actually proves this works.
+    import tempfile
+    import numpy as np
+    from rocket_sim import geometry
+    from rocket_sim.animation import export_meshes, frame_to_mesh
+    from rocket_sim.grain_shapes import BatesGrainParams, build_grain_sdf
+
+    p = BatesGrainParams(outer_radius=0.03, core_radius=0.01, length=0.05)
+    grid = geometry.make_grid_isotropic(p.outer_radius, p.length, 2.5e-3,
+                                        warn_over_soft_limit=False)
+    x2d, y2d = grid.meshgrid_2d()
+    phi0 = build_grain_sdf("bates", p, x2d, y2d, grid.z)
+    meshes = [frame_to_mesh((phi0 - k * 2.0e-3).astype(np.float32),
+                            grid.dx, grid.dy, grid.dz,
+                            origin=(grid.x[0], grid.y[0], grid.z[0]),
+                            outer_radius=p.outer_radius)
+              for k in range(3)]
+
+    sizes = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for ext in (".gif", ".mp4"):
+            target = pathlib.Path(tmp) / f"selftest{ext}"
+            export_meshes(meshes, target, fps=10)
+            sizes[ext] = target.stat().st_size
+            assert sizes[ext] > 0, f"{ext} exported an empty file"
+    return "  ".join(f"{e} {n / 1024:.0f} kB" for e, n in sizes.items())
 
 
 @check("PySide6 + matplotlib Qt canvas (imported, not shown)")

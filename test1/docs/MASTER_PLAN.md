@@ -849,9 +849,27 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   `build.ps1`이 그걸로 빌드를 실패시킨다.
   selftest는 `MainWindow`(위젯 499개)까지 구성해 gui/ 밑 hidden import 누락을 잡되 `show()`/`exec()`는
   안 한다 → **VTK 인터랙터 자체는 실제 디스플레이가 필요하므로 유일하게 사람이 확인할 몫**.
-  실측: 빌드 후 frozen selftest 10/10, exe 기동 후 15 s 생존(working set 236 MB, 창 제목 정상),
-  물리 수치는 unfrozen과 동일(peak Pc 7.031/6.843 MPa, Ab 122.34 cm²).
-  **Gate: USER — exe 직접 실행 후 3D View 체크 → 3D 1회 → 애니메이션 export 1회.**
+  실측: frozen selftest 11/11, exe 기동 후 15 s 생존(working set 236 MB, 창 제목 정상),
+  물리 수치는 unfrozen과 동일(peak Pc 7.031/6.843 MPa, Ab 122.34 cm²). **806 MB**.
+
+  **⑤ 게이트 실패 1건 → 수정 (가장 교훈적인 실패): 애니메이션 export가 exe에서 gif/mp4 둘 다 실패.**
+  소스에선 gif가 멀쩡히 됐다. exe가 뱉은 메시지는 `ModuleNotFoundError: Install imageio ... pip install
+  imageio` — **imageio는 이미 설치돼 있었다. 메시지가 엉뚱한 곳을 가리키고 있었다.**
+  진짜 원인: `imageio/__init__.py:21`이 `__version__ = get_version("imageio")`로 **자기 dist-info
+  메타데이터를 import 시점에 읽는다.** `collect_submodules`는 코드만 모으고 **메타데이터는 안 모으므로**
+  번들에서 `importlib.metadata.PackageNotFoundError`가 나는데, **그게 `ModuleNotFoundError`의 서브클래스**다
+  → pyvista의 `except ModuleNotFoundError` 가드가 *메타데이터* 오류를 잡아 *패키지 없음*으로 오보했다.
+  **규칙: `importlib.metadata`로 자기 `__version__`을 읽는 패키지는 `copy_metadata`가 필요하다 —
+  즉 `collect_submodules`가 아니라 `collect_all`.** 그리고 `PackageNotFoundError`가 `ModuleNotFoundError`인
+  탓에 import를 감싼 맨 `except ModuleNotFoundError`는 이 오류를 오분류한다.
+  mp4는 `imageio_ffmpeg` 자체가 미설치였다 → **ffmpeg 바이너리(84 MB)를 번들에 동봉**(721→806 MB).
+  exe 사용자에게 "pip install 하세요"는 줄 수 없는 조언이므로 제품 판단. 빼면 721 MB로 돌아가고 gif만 동작
+  (`animation.export_meshes`가 깔끔한 RuntimeError) — packaging/README.md에 되돌리는 법 명시.
+  부수: export 창 크기 720×540 → **720×544**(H.264는 16×16 매크로블록이라 ffmpeg가 540을 544로 **조용히
+  리샘플링**했다 — 내보낸 영상이 렌더한 프레임이 아니게 된다. 두 축 다 16의 배수 → 픽셀 정확).
+  **selftest가 이 결함을 잡아 빌드를 실패시켰다** — export 체크가 실제 .gif/.mp4 파일을 쓰기 때문
+  (import만 했으면 통과했을 것). 이것이 selftest를 두는 이유의 실증.
+  **Gate: USER — exe 직접 실행 후 3D View 체크 → 3D 1회 → 애니메이션 export(gif/mp4) 1회.**
 - **8.2 (S)** 아이콘/버전 리소스/README/CLAUDE.md 전체 최종화, 전체 테스트+패리티+골든 스위프,
   MASTER_PLAN 상태 완료 표기. **Gate: USER 최종 인수**.
 

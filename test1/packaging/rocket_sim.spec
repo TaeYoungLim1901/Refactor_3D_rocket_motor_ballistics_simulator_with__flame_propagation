@@ -37,6 +37,31 @@ for package in ("vtkmodules", "pyvista", "pyvistaqt"):
 # Without this the bundle imports skimage happily and then dies the first time
 # marching cubes runs -- i.e. on the user's first 3D step.
 hiddenimports += collect_submodules("skimage")
+
+# imageio (animation export) must be collect_all, NOT collect_submodules --
+# collect_all is the one that also calls copy_metadata, and imageio NEEDS ITS
+# OWN METADATA AT IMPORT TIME:
+#
+#     imageio/__init__.py:21   __version__ = get_version("imageio")
+#
+# Without the dist-info, that raises importlib.metadata.PackageNotFoundError,
+# which is a SUBCLASS OF ModuleNotFoundError -- so pyvista's
+#
+#     try: from imageio import get_writer
+#     except ModuleNotFoundError: raise ModuleNotFoundError("Install imageio...")
+#
+# swallowed it and told the user to install a package that was already there.
+# That is the 8.1 gate failure: export worked from source and died in the exe,
+# with a message that pointed at the wrong thing entirely.
+#
+# imageio_ffmpeg ships the ffmpeg BINARY (~88 MB). It is bundled because "pip
+# install imageio-ffmpeg" is not advice you can give someone running an exe.
+for package in ("imageio", "imageio_ffmpeg"):
+    pkg_datas, pkg_binaries, pkg_hidden = collect_all(package)
+    datas += pkg_datas
+    binaries += pkg_binaries
+    hiddenimports += pkg_hidden
+
 hiddenimports += [
     "lazy_loader",
     "skfmm",
