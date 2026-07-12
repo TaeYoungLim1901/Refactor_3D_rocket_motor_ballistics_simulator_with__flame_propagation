@@ -26,6 +26,8 @@ platformdirs==4.10.0
 pluggy==1.6.0
 pooch==1.9.0
 Pygments==2.20.0
+pyinstaller==6.21.0
+pyinstaller-hooks-contrib==2026.6
 pyparsing==3.3.2
 PySide6==6.11.1
 PySide6_Addons==6.11.1

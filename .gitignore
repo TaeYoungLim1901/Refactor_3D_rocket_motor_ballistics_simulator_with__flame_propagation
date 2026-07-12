@@ -13,3 +13,9 @@ __pycache__/
 # vendored. clone.ps1 recreates it at PINNED_COMMIT.txt. See MASTER_PLAN D8.
 test1/tools/openmotor_compare/openMotor/
 test1/tools/openmotor_compare/venv-om/
+
+# PyInstaller output (Step 8.1). The onedir bundle is ~720 MB, dominated by
+# VTK and llvmlite; packaging/build.ps1 regenerates it from the pinned
+# requirements. Never commit it.
+test1/dist/
+test1/build/

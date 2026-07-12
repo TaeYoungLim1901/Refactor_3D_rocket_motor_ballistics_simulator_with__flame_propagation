@@ -190,8 +190,8 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 7.2 | motor3d.py 다중 그레인 3D | L | USER | ✅ 확인됨 (0d 5% 기준 철회 — 헤더 참조) | 1efbe47 |
 | 7.3 | quasi-1D g_inlet 체인 (erosive 시) | M | headless | ✅ OFF 비트동일 | |
 | 7.4 | 다중 그레인 3D 시각화 | M | USER | ✅ 확인됨 (점화 지적은 실측 반증 — 헤더 참조) | 7552be5 |
-| **7.5** | **level-set 경계조건 결함 수정** (끝면 고착 → 3D↔0D +17%→+1.4%; 골든 재생성) | **M** | **USER** | ✅ **← GUI 확인 대기** | |
-| 8.1 | PyInstaller onedir 빌드 | L | USER | ⬜ | |
+| **7.5** | **level-set 경계조건 결함 수정** (끝면 고착 → 3D↔0D +17%→+1.4%; 골든 재생성) | **M** | **USER** | ✅ **← GUI 확인 대기** | bde7074 |
+| 8.1 | PyInstaller onedir 빌드 (+`--selftest` 10종) | L | USER | ✅ **← exe 실행 확인 대기** (py3.14 리스크 무효) | |
 | 8.2 | 아이콘/README/최종 스위프 | S | USER | ⬜ | |
 
 ---
@@ -831,13 +831,27 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   payload에 `phis` 키 추가(기존 `phi` 키 보존). **Gate: USER (네이티브)**.
 
 ### Phase 8 — 패키징
-- **8.1 (L)** `packaging/rocket_sim.spec` + `build.ps1` + `rthook_env.py`: onedir, console=False, name RocketSim.
-  핵심: `collect_all('vtkmodules','pyvista')`, skimage lazy_loader hiddenimports, matplotlib qtagg 백엔드,
-  numba/llvmlite(hooks-contrib) + `NUMBA_CACHE_DIR=%LOCALAPPDATA%\rocket_sim\numba_cache`(런타임 훅; 최초 기동
-  JIT 비용 → 스플래시/상태 표시), `QT_API=pyside6` + `excludes=[PyQt5,PyQt6,tkinter]`, tests/골든/tools 제외.
-  **py3.14 리스크**: PyInstaller 미지원 시 py3.12/3.13 전용 빌드 venv(모든 의존성 지원 확인) — 시도 후
-  packaging/README.md에 기록. 검증: `--selftest` CLI 플래그(1초 0D 실행 후 exit 0)로 스크립트化 스모크 +
-  수동 GUI(3D 1회, 애니메이션 export 1회). **Gate: USER (exe 직접 실행)**.
+- **8.1 (L, 코딩 완료 — USER 게이트 대기)** `packaging/{rocket_sim.spec, build.ps1, rthook_env.py, README.md}`
+  + `src/rocket_sim/selftest.py`. onedir, console=False, name RocketSim. **721 MB**
+  (vtk.libs 263 / llvmlite 115 / PySide6 102 — 전부 load-bearing, 상세는 packaging/README.md).
+  **py3.14 리스크는 무효**: PyInstaller 6.21.0이 본 venv(3.14.6)에서 그대로 설치·빌드된다 —
+  계획서가 예산 잡은 py3.12/3.13 전용 빌드 venv **불필요**(6.4a rocketcea와 동일한 결말: "3.14 휠 없음"
+  가정이 두 번 다 낡았다). requirements에 핀.
+  **`--selftest`(10종)가 빌드 게이트**: PyInstaller 번들은 기동에 실패하지 않는다 — 잘 뜬 다음 UI 세 번째
+  클릭에서 죽는다. 실제 지뢰 4종을 의도적으로 밟는다: ① **skimage는 lazy_loader 패키지** —
+  `skimage.measure`가 import가 아니라 *속성 접근*에서 해결되므로 정적 그래프에 안 보이고, 빠뜨리면
+  **사용자의 첫 3D 스텝에서 marching cubes가 죽는다**(`collect_submodules("skimage")`).
+  ② **numba 캐시는 소스 모듈 옆에 쓴다** — 번들에서 그건 읽기 전용 PYZ(Program Files 밑일 수도) →
+  `rthook_env.py`가 `NUMBA_CACHE_DIR`를 `%LOCALAPPDATA%\rocket_sim\numba_cache`로 돌리지 않으면
+  매 기동마다 전 커널 재컴파일(~4 s). ③ **thermochem 테이블은 `Path(__file__).parents[1]/"data"`로 해결** —
+  spec이 `rocket_sim/data`로 정확히 매핑해야만 존재하는 경로. ④ **VTK 파이썬 표면은 동적 임포트**
+  (`collect_all('vtkmodules','pyvista','pyvistaqt')`). exe는 console=False라 **exit code가 계약**이고
+  `build.ps1`이 그걸로 빌드를 실패시킨다.
+  selftest는 `MainWindow`(위젯 499개)까지 구성해 gui/ 밑 hidden import 누락을 잡되 `show()`/`exec()`는
+  안 한다 → **VTK 인터랙터 자체는 실제 디스플레이가 필요하므로 유일하게 사람이 확인할 몫**.
+  실측: 빌드 후 frozen selftest 10/10, exe 기동 후 15 s 생존(working set 236 MB, 창 제목 정상),
+  물리 수치는 unfrozen과 동일(peak Pc 7.031/6.843 MPa, Ab 122.34 cm²).
+  **Gate: USER — exe 직접 실행 후 3D View 체크 → 3D 1회 → 애니메이션 export 1회.**
 - **8.2 (S)** 아이콘/버전 리소스/README/CLAUDE.md 전체 최종화, 전체 테스트+패리티+골든 스위프,
   MASTER_PLAN 상태 완료 표기. **Gate: USER 최종 인수**.
 

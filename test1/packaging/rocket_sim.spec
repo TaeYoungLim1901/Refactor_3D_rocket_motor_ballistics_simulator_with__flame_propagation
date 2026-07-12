@@ -1,0 +1,102 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""PyInstaller onedir spec for RocketSim (MASTER_PLAN Step 8.1).
+
+Build with packaging/build.ps1, not by hand -- it pins PYTHONPATH and then runs
+the frozen exe's --selftest, which is the only thing that actually proves the
+bundle works (see rocket_sim/selftest.py for why importing is not enough).
+
+onedir, not onefile: onefile unpacks ~400 MB of VTK to a temp dir on EVERY
+launch, which takes seconds and defeats the numba cache. MASTER_PLAN D-decision.
+"""
+
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_all, collect_submodules
+
+PROJECT = Path(SPECPATH).parent          # noqa: F821 -- SPECPATH is injected
+SRC = PROJECT / "src"
+
+datas = [
+    # ext/thermochem.py resolves these as Path(__file__).parents[1]/"data",
+    # so they MUST land at rocket_sim/data/... inside the bundle.
+    (str(SRC / "rocket_sim" / "data"), "rocket_sim/data"),
+]
+binaries = []
+hiddenimports = []
+
+# VTK/pyvista ship most of their surface as data + dynamically imported
+# submodules; the import graph cannot see them. This is the bulk of the bundle.
+for package in ("vtkmodules", "pyvista", "pyvistaqt"):
+    pkg_datas, pkg_binaries, pkg_hidden = collect_all(package)
+    datas += pkg_datas
+    binaries += pkg_binaries
+    hiddenimports += pkg_hidden
+
+# skimage is a `lazy_loader` package: `skimage.measure` et al. are resolved at
+# ATTRIBUTE ACCESS, not import, so PyInstaller's static graph never sees them.
+# Without this the bundle imports skimage happily and then dies the first time
+# marching cubes runs -- i.e. on the user's first 3D step.
+hiddenimports += collect_submodules("skimage")
+hiddenimports += [
+    "lazy_loader",
+    "skfmm",
+    "scipy.integrate",
+    "scipy.ndimage",
+    "scipy.special",
+    "matplotlib.backends.backend_qtagg",
+    "platformdirs",
+    "yaml",
+    "ezdxf",              # DXF grain import (lazy in grain_shapes)
+]
+
+a = Analysis(
+    [str(SRC / "rocket_sim" / "gui" / "app.py")],
+    pathex=[str(SRC)],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[str(PROJECT / "packaging" / "rthook_env.py")],
+    excludes=[
+        # Exactly one Qt binding ships. pyvistaqt/matplotlib probe for others.
+        "PyQt5", "PyQt6", "PySide2",
+        "tkinter",
+        # Dev-only: never reachable from the GUI entry point, but scipy/numba
+        # pull test machinery in transitively if it is importable.
+        "pytest", "_pytest", "IPython", "jupyter", "notebook",
+        "rocketcea",      # 6.4a spike only; the shipped tables are baked JSON
+    ],
+    noarchive=False,
+    optimize=0,
+)
+
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="RocketSim",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,            # UPX corrupts some VTK DLLs; not worth the risk
+    console=False,        # windowed: --selftest reports through the EXIT CODE
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon=None,            # Step 8.2
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    name="RocketSim",
+)
