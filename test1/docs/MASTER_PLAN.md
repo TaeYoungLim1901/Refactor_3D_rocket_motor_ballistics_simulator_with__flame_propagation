@@ -135,7 +135,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 5.5 | Undo/Redo + Theory/About + CSV/ENG export (+.bsx 선택) | M | USER | ✅ 확인됨 | f8e0daa+97a458b |
 | 6.1 | 실측 오버레이 + a/n·c*eff 특성화 | M | USER | ✅ 확인됨 | 9f19d23 |
 | 6.2 | two-phase 손실 + σp 온도 민감도 | M | USER | ✅ 확인됨 | 42a683f |
-| 6.3 | 케이스/하드웨어 모듈 | M | USER | ✅ **← GUI 확인 대기** | |
+| 6.3 | 케이스/하드웨어 모듈 | M | USER | ✅ 확인됨 (3D탭 채움 a57fe9b 포함) | 8d51e01 |
 | 6.4a | RocketCEA 스파이크 (타임박스) | S | headless | ✅ **가능** — cp314 휠 존재, KNSB Tc 1595K 검증 | |
 | 6.4b | 테이블 기반 열화학 | M | USER | ✅ **← GUI 확인 대기** | |
 | 7.1 | ChamberModel+GrainState3D 추출 (비트 동일) | L | headless | ⬜ | |
