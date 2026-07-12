@@ -1,4 +1,4 @@
-# RocketSim — Solid Rocket Motor Internal Ballistics
+# RocketDuck — Solid Rocket Motor Internal Ballistics
 
 A solid rocket motor simulator: grain burnback, chamber pressure, thrust.
 Three engines, ten grain geometries, a propellant editor, hardware sizing, and
@@ -9,10 +9,11 @@ preference and never touch the saved document.
 
 ## Run it
 
-**New here? Start with the beginner's guide:
-[`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)** (한국어 — 처음 쓰는 사람용, 수식 없음).
+**New here? Start with the beginner's guide** — no math required:
+[`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) (English) ·
+[`docs/USER_GUIDE.ko.md`](docs/USER_GUIDE.ko.md) (한국어).
 
-**Packaged (nothing to install):** run `RocketSim.exe` from a build produced by
+**Packaged (nothing to install):** run `RocketDuck.exe` from a build produced by
 [`packaging/build.ps1`](packaging/README.md).
 
 **From source:**

@@ -38,7 +38,7 @@ import the clone.
 
 ## Packaging (Step 8.1/8.2)
 
-`packaging\build.ps1` → `dist\RocketSim\RocketSim.exe` (onedir, ~806 MB).
+`packaging\build.ps1` → `dist\RocketDuck\RocketDuck.exe` (onedir, ~806 MB).
 PyInstaller 6.21 works on py3.14; the plan's separate build venv is not needed.
 **The build fails unless the frozen exe's `--selftest` exits 0** — and that is
 load-bearing, not ceremony: a PyInstaller bundle starts fine and dies three

@@ -1,187 +1,199 @@
-# RocketSim 사용법 — 처음 쓰는 사람을 위한 안내서
+# RocketDuck User Guide — for absolute beginners
 
-로켓 모터를 컴퓨터 안에서 미리 "태워 보는" 프로그램이에요.
-진짜 불은 하나도 안 나요. 그래서 마음껏 실험해도 돼요. 🚀
+*한국어 버전은 [USER_GUIDE.ko.md](USER_GUIDE.ko.md)에 있어요.*
 
----
-
-## ⚠️ 먼저, 딱 하나만 약속해요
-
-이 프로그램은 **컴퓨터 시뮬레이션**이에요. 화면 속에서만 로켓이 타요.
-
-**진짜 로켓 모터(엔진)는 폭발물이에요.** 만들거나 태우는 건 어른 전문가도
-조심하는 위험한 일이고, 나라마다 법으로 정해져 있어요. 진짜로 만들어 보고
-싶다면 반드시 부모님·선생님과 이야기하고, 전문 동호회나 기관을 통해서만 해요.
-이 프로그램의 계산 결과도 "예상"일 뿐, 진짜 시험을 대신할 수 없어요.
+RocketDuck lets you "burn" a rocket motor inside your computer.
+Nothing actually catches fire — so experiment as much as you like. 🚀
 
 ---
 
-## 1. 설치하고 켜기
+## ⚠️ One promise first
 
-1. `RocketSim-v1.0.0-win64.zip` 파일을 받아요.
-2. 압축을 풀어요. (파일 위에서 오른쪽 클릭 → "압축 풀기")
-3. 풀린 폴더 안의 **오리 아이콘 🦆 `RocketSim.exe`** 를 더블클릭!
+This program is a **computer simulation**. The rocket only burns on screen.
 
-> 처음 켤 때는 준비 운동을 하느라 **몇 초쯤** 걸려요. 두 번째부터는 빨라요.
-> 따로 설치할 것은 아무것도 없어요. 파이썬도 필요 없어요.
-
----
-
-## 2. 3분 완성 — 일단 한번 태워 봐요
-
-프로그램을 켜면 이미 **연습용 로켓 모터가 조립되어** 있어요.
-그러니까 아무것도 안 바꾸고:
-
-1. 왼쪽 아래 **`Start`** 버튼을 눌러요.
-2. 오른쪽 **Results** 화면에 그래프가 **실시간으로** 그려져요.
-   불이 붙고 → 힘차게 타다가 → 연료가 다 떨어지며 사그라드는 모습이에요.
-3. 1분쯤 지나 그래프가 멈추면 끝! 산 모양⛰️ 그래프가 완성돼요.
-
-그래프가 보였다면 성공이에요. 이제 뭐든 바꿔 볼 수 있어요.
-
-- **`Pause`** = 잠깐 멈춤 (다시 Start를 누르면 이어서 계산해요)
-- **`Reset`** = 처음부터 다시
+**Real rocket motors are energetic devices.** Building or firing one is
+dangerous work that even adult experts treat carefully, and it is regulated by
+law in most countries. If you ever want to try the real thing, talk to a
+parent or teacher first and go through a proper rocketry club or organization.
+And remember: this program's numbers are *predictions* — they never replace a
+real test.
 
 ---
 
-## 3. 화면은 이렇게 나뉘어요
+## 1. Install and launch
+
+1. Download `RocketDuck-v1.0.0-win64.zip`.
+2. Unzip it (right-click → "Extract All...").
+3. Inside the folder, double-click the **duck icon 🦆 `RocketDuck.exe`**.
+
+> The first launch takes **a few seconds** while the program warms up.
+> After that it starts fast. There is nothing to install — no Python needed.
+
+---
+
+## 2. Your first burn in 3 minutes
+
+The program opens with a **practice motor already built**.
+So without changing anything:
+
+1. Click **`Start`** at the bottom left.
+2. Watch the **Results** panel on the right — the graph draws itself **live**.
+   The motor lights up → burns hard → runs out of fuel and dies down.
+3. After about a minute the graph stops. Done! You get a mountain-shaped ⛰️
+   curve.
+
+If you saw the graph, you succeeded. Now you can change anything you like.
+
+- **`Pause`** = freeze (press Start again to continue)
+- **`Reset`** = start over
+
+---
+
+## 3. How the screen is laid out
 
 ```
 ┌───────────────┬──────────────────────────┐
-│    왼쪽        │         오른쪽             │
-│  로켓 조립하기   │      결과 구경하기          │
+│    LEFT        │         RIGHT            │
+│  build rocket  │      watch results       │
 │               │                          │
-│ · 연료 모양     │ · Results    = 그래프     │
-│ · 부품 목록     │ · Statistics = 성적표     │
-│ · Start 버튼   │ · 3D View    = 입체 구경   │
+│ · fuel shapes  │ · Results    = graphs    │
+│ · parts list   │ · Statistics = scorecard │
+│ · Start button │ · 3D View    = 3D show   │
 └───────────────┴──────────────────────────┘
 ```
 
-왼쪽에서 로켓을 바꾸고 → `Start` → 오른쪽에서 결과를 봐요. 이게 전부예요.
+Change the rocket on the left → `Start` → read the results on the right.
+That is the whole program.
 
 ---
 
-## 4. 연료 모양 바꿔 보기 (제일 재미있는 부분!)
+## 4. Changing the fuel shape (the fun part!)
 
-로켓 연료는 **가운데에 구멍이 뚫린 덩어리**예요. 구멍 모양에 따라
-타는 방식이 완전히 달라져요. 왼쪽 맨 위 **Grains** 목록에서:
+Rocket fuel is a **solid block with a hole through the middle**. The shape of
+the hole completely changes how the motor burns. In the **Grains** list at the
+top left:
 
-- 목록의 연료를 고르고 **`Edit...`** → 모양과 크기를 바꿔요
-- **`Add...`** → 연료 덩어리를 하나 더 넣어요 (여러 개도 돼요!)
+- Select a grain and click **`Edit...`** → change its shape and sizes
+- **`Add...`** → stack another fuel block in (yes, several at once!)
 
-바꾸면 목록 아래 **미리보기 그림**이 바로 바뀌어요.
-이 그림의 **하얀 부분(구멍)에서 불이 붙어서 바깥으로** 타 들어가요.
+The **preview picture** below the list updates instantly. Fire starts on the
+**white part (the hole)** and eats outward.
 
-| 이름 | 구멍 모양 | 특징 |
+| name | hole shape | personality |
 |---|---|---|
-| `bates` | 동그라미 ⭕ | 가장 기본. 처음엔 이것만으로 충분해요 |
-| `star` | 별 ⭐ | 처음부터 힘이 세요 |
-| `finocyl` | 동그라미+칼집 | 별과 비슷한데 더 정교해요 |
-| `moon` | 찌그러진 달 🌙 | 한쪽으로 치우친 구멍 |
-| `xcore` | 십자가 ➕ | 처음에 아주 힘차요 |
-| `cgrain` / `dgrain` | C자 / D자 | 옆이 뻥 뚫린 모양. 오래 타요 |
-| `rodtube` | 도넛 속 막대 | 안팎에서 동시에 타요 |
-| `conical` | 깔때기 | 구멍이 앞뒤로 크기가 달라요 |
-| `endburner` | 구멍 없음 | 담배처럼 끝에서만. 아주 오래 타요 |
+| `bates` | circle ⭕ | the classic. Plenty for your first experiments |
+| `star` | star ⭐ | strong right from the start |
+| `finocyl` | circle + slits | like the star, but more precise |
+| `moon` | off-center circle 🌙 | lopsided hole |
+| `xcore` | plus sign ➕ | very punchy at first |
+| `cgrain` / `dgrain` | C shape / D shape | open at the side; burns a long time |
+| `rodtube` | rod inside a tube | burns inside and outside at once |
+| `conical` | funnel | the hole is wider at one end |
+| `endburner` | no hole | burns like a cigarette, end-on. Very long burn |
 
-> 말이 안 되는 크기를 넣으면(구멍이 연료보다 크다든지) 프로그램이
-> 빨간 글씨로 알려주고 실행을 막아 줘요. 고장이 아니에요!
+> If you type impossible sizes (a hole bigger than the fuel, say), the program
+> shows a red message and refuses to run. That is not a crash — it is
+> protecting you!
 
 ---
 
-## 5. 계산 방법 고르기 — Engine
+## 5. Choosing the calculation — Engine
 
-왼쪽 아래 **Run** 칸의 **Engine** 메뉴에 세 가지가 있어요:
+In the **Run** box at the bottom left, the **Engine** menu offers three:
 
-| 고르면 | 뭐가 좋아요? |
+| pick this | what you get |
 |---|---|
-| **0D transient ODE** | ⚡ 1초 만에 답이 나와요. 숫자가 궁금할 땐 이걸로! |
-| **3D level set** | 🎬 느리지만(1분쯤) 연료가 타는 모습을 **입체로 구경**할 수 있어요 |
-| 0D quasi-steady (openMotor) | 유명한 다른 프로그램(openMotor)과 똑같이 계산해요. 비교·검증용 |
+| **0D transient ODE** | ⚡ an answer in about one second. Use it when you just want numbers |
+| **3D level set** | 🎬 slower (about a minute) but you can **watch the fuel burn in 3D** |
+| 0D quasi-steady (openMotor) | calculates exactly like the well-known openMotor program. For comparison |
 
-처음엔 **3D level set**(기본값)로 구경하고, 이것저것 많이 바꿔 볼 땐
-**0D transient ODE**로 바꾸면 기다릴 필요가 없어요.
-
----
-
-## 6. 3D로 구경하고 동영상 만들기 🎬
-
-1. 오른쪽 **3D View** 탭을 눌러요.
-2. 탭 안의 **체크박스를 켜요**. (⚠️ 꼭 **Start를 누르기 전에** 켜야 해요!)
-3. Engine이 **3D level set**인지 확인하고 **`Start`**.
-4. 계산이 끝나면 잠깐 "Building animation..."이 지나가고 —
-5. **`Play`** 를 누르면 연료가 실제 속도로 타 들어가는 모습이 나와요!
-   - 마우스로 **빙글빙글 돌려 볼 수** 있어요 (드래그)
-   - 아래 막대를 끌면 원하는 순간으로 가요
-
-**동영상으로 저장**: `Export video...` 버튼 → 영상 길이(초)를 물어봐요.
-그냥 확인을 누르면 실제 타는 시간 그대로, **큰 숫자를 넣으면 슬로모션**이
-돼요. mp4나 gif로 저장해서 친구에게 자랑해요.
+Start with **3D level set** (the default) to enjoy the show; switch to
+**0D transient ODE** when you are changing lots of things and don't want to
+wait.
 
 ---
 
-## 7. 결과 읽는 법 — 그래프와 성적표
+## 6. Watching in 3D and making a video 🎬
 
-**Results 탭** 위의 메뉴에서 보고 싶은 걸 골라요:
+1. Open the **3D View** tab on the right.
+2. Tick the **checkbox** in the tab. (⚠️ do this **before** pressing Start!)
+3. Make sure Engine is **3D level set**, then **`Start`**.
+4. When the run finishes, a short "Building animation..." pass runs, then —
+5. Press **`Play`** to watch the fuel burn away at its real speed!
+   - **Drag with the mouse** to spin the view around
+   - Drag the bar below to jump to any moment
 
-- **Pressure(압력)** — 모터 속이 얼마나 빵빵한지. 풍선을 세게 불수록
-  빵빵해지는 것과 같아요. 로켓 몸통은 이 압력을 견뎌야 해요.
-- **Thrust(추력)** — 로켓을 **미는 힘**. 이 그래프의 산이 클수록 힘센 모터!
+**Saving a video**: click `Export video...` — it asks how long the video
+should be, in seconds. Accept the suggestion for real-time speed, or type a
+**bigger number for slow motion**. Saves as mp4 or gif. Show your friends.
 
-**Statistics 탭**은 성적표예요. 중요한 것 몇 개만:
+---
 
-| 항목 | 뜻 |
+## 7. Reading the results — graphs and the scorecard
+
+In the **Results** tab, pick what to display from the menu:
+
+- **Pressure** — how hard the gas pushes inside the motor, like how tight a
+  balloon feels as you blow it up. The motor's casing has to survive this.
+- **Thrust** — the force **pushing the rocket**. A bigger mountain = a
+  stronger motor!
+
+The **Statistics** tab is the scorecard. The important rows:
+
+| row | meaning |
 |---|---|
-| Designation | 모터 등급 이름 (알파벳이 뒤로 갈수록 강력: A < B < C < ...) |
-| Burn time | 몇 초 동안 탔나 |
-| Total impulse | 민 힘을 전부 합친 것 = 모터의 "총 힘" |
-| Delivered ISP | 연료를 얼마나 알뜰하게 썼나 (클수록 알뜰) |
-| Sliver mass written off | 다 못 타고 부서져 버려진 연료 조각. 별 모양처럼 얇은 날개가 있는 연료에서 생겨요 |
+| Designation | the motor's class name (letters get stronger: A < B < C < ...) |
+| Burn time | how many seconds it burned |
+| Total impulse | all the push added together = the motor's total effort |
+| Delivered ISP | how efficiently the fuel was used (bigger = thriftier) |
+| Sliver mass written off | fuel slivers that broke off before burning. Happens with thin-finned shapes like the star |
 
 ---
 
-## 8. 저장하고, 다시 열고
+## 8. Saving and loading
 
-- **File → Save** : 내가 만든 로켓을 파일(`.rsim`)로 저장
-- **File → Open** : 저장한 로켓 다시 열기
-- **File → New** : 처음의 연습용 모터로 새로 시작
-- 실수했다면 **Ctrl+Z** (되돌리기)!
+- **File → Save** : save your rocket as a file (`.rsim`)
+- **File → Open** : load it back
+- **File → New** : return to the practice motor
+- Made a mistake? **Ctrl+Z** (undo)!
 
-openMotor라는 유명한 프로그램의 파일(`.ric`)도 열고 저장할 수 있어요
-(File → Import / Export).
-
----
-
-## 9. 곤란할 때
-
-**Q. 빨간 ERROR 창이 떠요.**
-로켓 설계에 말이 안 되는 부분이 있다는 뜻이에요. 창에 적힌 부품을
-`Edit...`로 열어 숫자를 고치면 돼요. 노란 WARNING은 "참고만 해" 예요.
-
-**Q. 3D가 너무 느려요.**
-왼쪽 **Simulation** 부품을 `Edit...` → **Target voxel size** 숫자를 키우면
-(예: 1.0 → 1.5) 훨씬 빨라져요. 대신 조금 덜 정밀해져요. 반대로 숫자를 줄이면
-더 정밀하지만 느려지고, 너무 줄이면 "메모리를 많이 쓴다"고 물어보는 창이 떠요.
-별처럼 얇은 날개가 있는 모양은 줄이는 쪽(0.5 근처)이 더 정확해요.
-
-**Q. Start가 안 눌러져요.**
-이미 계산 중이에요. 끝날 때까지 기다리거나 `Reset`을 눌러요.
-
-**Q. 그래프가 이상하게 나와요.**
-File → New로 연습용 모터로 돌아가서, 한 번에 **하나씩만** 바꿔 보세요.
-뭘 바꿨더니 이상해졌는지 금방 찾을 수 있어요.
-
-**Q. 창을 껐다 켜니 설정이 그대로예요/사라졌어요.**
-단위 같은 환경설정은 저절로 기억돼요. 하지만 **로켓 설계는 Save를 눌러야**
-저장돼요!
+You can also open and save files from the well-known openMotor program
+(`.ric`) via File → Import / Export.
 
 ---
 
-## 10. 더 궁금하면
+## 9. When things go wrong
 
-- 어떤 원리로 계산하는지: 메뉴 **Help → Theory...** (수식이 나오지만 겁먹지 말기)
-- 프로그램을 만든 이야기와 정확도 검증: 같은 폴더의 `README.md`,
-  `docs/validation_report.md`
-- 단위를 인치/psi로 바꾸고 싶으면: **Edit → Preferences...**
+**Q. A red ERROR box appeared.**
+Something in the design doesn't make sense. Open the part named in the message
+with `Edit...` and fix the number. A yellow WARNING is just advice.
 
-재미있게 실험하세요! 그리고 기억해요 — **진짜 불은 컴퓨터 밖에서 피우지 않기.** 🦆
+**Q. 3D is too slow.**
+Open the **Simulation** part on the left with `Edit...` → increase
+**Target voxel size** (e.g. 1.0 → 1.5). Much faster, slightly less precise.
+Decreasing it does the opposite — and thin-finned shapes like the star are
+noticeably more accurate near 0.5. Go too small and the program asks whether
+you really want to use that much memory.
+
+**Q. Start won't press.**
+A run is already in progress. Wait for it to finish, or press `Reset`.
+
+**Q. My graph looks weird.**
+File → New to get the practice motor back, then change **one thing at a
+time**. You'll find the culprit quickly.
+
+**Q. My settings disappeared / stayed.**
+Preferences like units are remembered automatically. But your rocket design is
+only saved when **you press Save**!
+
+---
+
+## 10. Want to go deeper?
+
+- How the math works: menu **Help → Theory...** (equations ahead — don't panic)
+- How accurate it is, and how we checked: `README.md` and
+  `docs/validation_report.md` in this folder
+- Inches/psi instead of mm/MPa: **Edit → Preferences...**
+
+Have fun experimenting! And remember — **the only fire stays inside the
+computer.** 🦆

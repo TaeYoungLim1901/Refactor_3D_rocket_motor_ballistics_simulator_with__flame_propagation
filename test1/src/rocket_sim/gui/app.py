@@ -28,7 +28,7 @@ def main():
         # called before any window exists.
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-            "rocket_sim.RocketSim")
+            "rocket_sim.RocketDuck")
     levelset.numba_warmup()
     app = QApplication(sys.argv)
     # Title-bar / Alt-Tab / running-taskbar icon, and the only icon a

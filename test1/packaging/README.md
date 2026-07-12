@@ -1,10 +1,10 @@
-# Packaging — RocketSim onedir (MASTER_PLAN Step 8.1)
+# Packaging — RocketDuck onedir (MASTER_PLAN Step 8.1)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 ```
 
-Output: `dist\RocketSim\RocketSim.exe` (windowed). The build **fails** unless the
+Output: `dist\RocketDuck\RocketDuck.exe` (windowed). The build **fails** unless the
 frozen exe's `--selftest` exits 0 — see below for why that gate is not optional.
 
 | file | role |

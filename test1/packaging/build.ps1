@@ -1,4 +1,4 @@
-# Build the RocketSim onedir bundle and PROVE it works (MASTER_PLAN Step 8.1).
+# Build the RocketDuck onedir bundle and PROVE it works (MASTER_PLAN Step 8.1).
 #
 #   powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 #
@@ -17,13 +17,13 @@ $Python    = Join-Path $Project "venv\Scripts\python.exe"
 $Spec      = Join-Path $Packaging "rocket_sim.spec"
 $Dist      = Join-Path $Project "dist"
 $Work      = Join-Path $Project "build"
-$Exe       = Join-Path $Dist "RocketSim\RocketSim.exe"
+$Exe       = Join-Path $Dist "RocketDuck\RocketDuck.exe"
 
 if (-not (Test-Path $Python)) {
     throw "venv python not found at $Python"
 }
 
-Write-Host "== building RocketSim (onedir) ==" -ForegroundColor Cyan
+Write-Host "== building RocketDuck (onedir) ==" -ForegroundColor Cyan
 Write-Host "   python : $Python"
 Write-Host "   spec   : $Spec"
 
@@ -36,7 +36,7 @@ if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCOD
 
 if (-not (Test-Path $Exe)) { throw "expected exe not found at $Exe" }
 
-$size = (Get-ChildItem -Recurse (Join-Path $Dist "RocketSim") |
+$size = (Get-ChildItem -Recurse (Join-Path $Dist "RocketDuck") |
          Measure-Object -Property Length -Sum).Sum / 1MB
 Write-Host ("== built: {0}  ({1:N0} MB) ==" -f $Exe, $size) -ForegroundColor Cyan
 
@@ -56,5 +56,5 @@ if ($proc.ExitCode -ne 0) {
 }
 Write-Host "== selftest passed ==" -ForegroundColor Green
 Write-Host ""
-Write-Host "Ship: $(Join-Path $Dist 'RocketSim')"
+Write-Host "Ship: $(Join-Path $Dist 'RocketDuck')"
 Write-Host "Run : $Exe"

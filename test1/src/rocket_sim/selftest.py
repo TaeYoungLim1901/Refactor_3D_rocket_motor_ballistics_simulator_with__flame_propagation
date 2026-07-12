@@ -1,4 +1,4 @@
-"""`RocketSim.exe --selftest`: prove a frozen build actually works, headlessly.
+"""`RocketDuck.exe --selftest`: prove a frozen build actually works, headlessly.
 
 A PyInstaller bundle does not fail by crashing at startup -- it fails when some
 lazily-imported extension turns out not to have been collected, three clicks

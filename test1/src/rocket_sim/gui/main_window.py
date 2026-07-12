@@ -390,7 +390,8 @@ class MainWindow(QMainWindow):
     def _show_about(self):
         QMessageBox.about(
             self, "About",
-            "<b>Solid Rocket Motor Internal Ballistics Simulator</b><br>"
+            "<b>RocketDuck — Solid Rocket Motor Internal Ballistics "
+            "Simulator</b><br>"
             f"Version {rocket_sim.__version__}<br><br>"
             "Engines: 3D level-set burnback, 0D quasi-steady, 0D transient "
             "chamber ODE. SI throughout; display units are preferences.<br><br>"
@@ -496,7 +497,7 @@ class MainWindow(QMainWindow):
 
     def _update_title(self):
         self.setWindowTitle(
-            f"{self.document.title()} -- Solid Rocket Motor "
+            f"{self.document.title()} -- RocketDuck | Solid Rocket Motor "
             "Internal Ballistics Simulator")
 
     # -- lazy 3D view --------------------------------------------------------------
