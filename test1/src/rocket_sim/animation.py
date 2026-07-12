@@ -37,6 +37,12 @@ GIF_EXTS = (".gif",)
 # and is fine for H.264 too.
 EXPORT_FPS = 25
 
+# Exported videos hold the final (burnout) frame this long. Without it the
+# video ends on the very frame the grain finishes -- physically correct and
+# visually useless: the state the whole burn was heading toward is on screen
+# for 40 ms. User-gate feedback, deliberate.
+END_HOLD_SECONDS = 1.5
+
 
 @dataclass
 class FrameCache:
@@ -112,6 +118,18 @@ def export_times(cache, duration, fps=EXPORT_FPS):
         return list(cache.times)
     n = max(2, int(round(duration * fps)))
     return list(np.linspace(cache.times[0], cache.times[-1], n))
+
+
+def hold_last(frames, seconds=END_HOLD_SECONDS, fps=EXPORT_FPS):
+    """`frames` plus `seconds` worth of repeats of the final one -- the frozen
+    end-card of an exported video. Repeating the OBJECT is deliberate: the
+    held meshes cost no re-extraction, and both writers handle consecutive
+    identical frames fine (a GIF may merge them into one longer delay, which
+    is the same thing on screen)."""
+    frames = list(frames)
+    if not frames or seconds <= 0.0:
+        return frames
+    return frames + [frames[-1]] * int(round(seconds * fps))
 
 
 def frame_index_at(times, t):

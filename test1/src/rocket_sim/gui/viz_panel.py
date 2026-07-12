@@ -313,7 +313,8 @@ class VizPanel(QWidget):
         duration, ok = QInputDialog.getDouble(
             self, "Export animation",
             f"The burn takes {burn:.2f} s.\n"
-            f"Video length (s) — the same value plays it back in real time:",
+            f"Video length (s) — the same value plays it back in real time\n"
+            f"(+{animation.END_HOLD_SECONDS:.1f} s hold on the burnout frame):",
             value=round(burn, 2) or 1.0, minValue=0.2, maxValue=120.0, decimals=2)
         if not ok:
             return
@@ -340,14 +341,18 @@ class VizPanel(QWidget):
                 meshes.append(self._merged_mesh(
                     [animation.phi_at(c, t) for c in self._caches]))
             progress.setValue(len(times))
+            # Hold the burnout state so the end of the burn is actually
+            # visible -- otherwise the frame everything was heading toward
+            # is on screen for one frame period (user-gate feedback).
+            meshes = animation.hold_last(meshes)
             animation.export_meshes(
                 meshes, path, fps=animation.EXPORT_FPS,
                 camera_position=self.plotter.camera_position)
             QMessageBox.information(
                 self, "Export video",
                 f"Saved {len(meshes)} frames ({duration:.2f} s at "
-                f"{animation.EXPORT_FPS} fps, {burn / duration:.2f}x real time)"
-                f"\nto {path}")
+                f"{animation.EXPORT_FPS} fps, {burn / duration:.2f}x real time, "
+                f"+{animation.END_HOLD_SECONDS:.1f} s end hold)\nto {path}")
         except Exception as exc:  # surface ffmpeg-missing / write errors cleanly
             QMessageBox.warning(self, "Export failed", str(exc))
         finally:

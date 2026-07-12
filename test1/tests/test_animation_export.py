@@ -91,6 +91,23 @@ def test_a_single_frame_cache_does_not_explode():
     assert animation.export_times(cache, duration=3.0) == [0.0]
 
 
+def test_hold_last_freezes_the_burnout_frame():
+    """The exported video must not end ON the burnout frame -- the state the
+    whole burn was heading toward would be visible for one frame period.
+    hold_last appends END_HOLD_SECONDS worth of repeats of the final frame."""
+    frames = ["f0", "f1", "f2"]
+    held = animation.hold_last(frames, seconds=1.5, fps=25)
+    assert held[:3] == frames
+    assert held[3:] == ["f2"] * round(1.5 * 25)
+    # the repeats are the same OBJECT -- no re-extraction cost
+    assert all(f is frames[2] for f in held[3:])
+
+
+def test_hold_last_edge_cases():
+    assert animation.hold_last([], seconds=1.5, fps=25) == []
+    assert animation.hold_last(["only"], seconds=0.0, fps=25) == ["only"]
+
+
 def test_frame_index_at_maps_simulated_time_to_the_covering_frame():
     """The live transport's clock: wall time -> simulated time -> frame. One
     frame per timer tick, which this replaces, played at `timer_fps *
