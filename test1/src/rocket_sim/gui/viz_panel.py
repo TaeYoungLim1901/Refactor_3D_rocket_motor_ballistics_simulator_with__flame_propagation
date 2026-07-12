@@ -9,6 +9,7 @@ slider, and MP4/GIF export) so the burnback replays as a smooth >= 30 FPS
 animation that never competed with the physics loop for CPU.
 """
 
+import time
 from pathlib import Path
 
 import pyvista as pv
@@ -67,6 +68,10 @@ class VizPanel(QWidget):
         self._meshes = []
         self._current_index = 0
         self._build_i = 0
+        # Real-time transport anchors: simulated time at play-start and the
+        # wall clock it corresponds to (see _toggle_play).
+        self._play_sim0 = 0.0
+        self._play_wall0 = 0.0
         # The one persistent dataset bound to the single "grain" actor.
         # Playback never destroys/recreates the actor (that per-frame
         # remove_actor/add_mesh cycle is what made the view flicker);
@@ -206,6 +211,12 @@ class VizPanel(QWidget):
         self._show_frame(index)
 
     def _toggle_play(self):
+        """Play runs in REAL time: the timer ticks at PLAYBACK_FPS but only
+        POLLS -- each tick maps wall-clock elapsed onto simulated time and
+        shows whichever cached frame covers it (animation.frame_index_at).
+        Advancing one frame per tick, as this used to, made the on-screen
+        speed `PLAYBACK_FPS * dt_macro` -- 1.5x real time on the defaults,
+        the same physics-parameter accident the export path had."""
         if not self._meshes:
             return
         if self._play_timer.isActive():
@@ -215,18 +226,27 @@ class VizPanel(QWidget):
             # restart from the beginning if parked on the last frame
             if self._current_index >= len(self._meshes) - 1:
                 self._current_index = 0
+                self._show_frame(0)
+            times = self._caches[0].times if self._caches else []
+            self._play_sim0 = (times[self._current_index]
+                               if self._current_index < len(times) else 0.0)
+            self._play_wall0 = time.monotonic()
             self._play_timer.start()
             self.play_button.setText("Pause")
 
     def _advance_frame(self):
-        if not self._meshes:
+        if not self._meshes or not self._caches:
             return
-        nxt = self._current_index + 1
-        if nxt >= len(self._meshes):
+        times = self._caches[0].times
+        t_sim = self._play_sim0 + (time.monotonic() - self._play_wall0)
+        index = animation.frame_index_at(times, t_sim)
+        if index >= len(self._meshes) - 1:
+            self._show_frame(len(self._meshes) - 1)
             self._play_timer.stop()
             self.play_button.setText("Play")
             return
-        self._show_frame(nxt)
+        if index != self._current_index:
+            self._show_frame(index)
 
     def _on_slider_changed(self, value):
         # user scrubbing pauses playback so the two don't fight over the frame

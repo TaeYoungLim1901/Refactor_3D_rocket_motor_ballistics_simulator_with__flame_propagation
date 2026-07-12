@@ -49,8 +49,12 @@ fast to see.
 - `animation.EXPORT_FPS = 25`, not 30. **A GIF stores frame delays in
   centiseconds**, so 1/30 s = 3.33 cs cannot be represented; every writer rounds
   it, and that rounding *is* the "choppy". 1/25 s = 4 cs exactly.
-- Playback (the slider, `_meshes`) still uses one mesh per macro step. Only
-  export resamples. Don't weld them back together.
+- Playback (the slider, `_meshes`) still uses one mesh per macro step, but the
+  Play transport is now WALL-CLOCK too: the 30 Hz timer only polls — each tick
+  maps elapsed wall time onto simulated time and shows the covering frame via
+  `animation.frame_index_at`. One-frame-per-tick was the same `fps * dt_macro`
+  accident, on screen. Only export interpolates phi; playback picks among the
+  existing meshes.
 
 ## VTK is lazy (Step 5.2) — keep it that way
 - `main_window` does NOT import viz_panel at module level. The 3D View tab

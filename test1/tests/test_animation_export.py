@@ -89,3 +89,16 @@ def test_a_longer_video_yields_more_distinct_states_not_held_frames():
 def test_a_single_frame_cache_does_not_explode():
     cache = _cache([0.0], [1.0])
     assert animation.export_times(cache, duration=3.0) == [0.0]
+
+
+def test_frame_index_at_maps_simulated_time_to_the_covering_frame():
+    """The live transport's clock: wall time -> simulated time -> frame. One
+    frame per timer tick, which this replaces, played at `timer_fps *
+    dt_macro` -- the export bug all over again, on screen."""
+    times = [0.0, 0.1, 0.2, 0.3]
+    assert animation.frame_index_at(times, -1.0) == 0     # clamp low
+    assert animation.frame_index_at(times, 0.05) == 0     # mid-step holds
+    assert animation.frame_index_at(times, 0.1) == 1      # exact boundary
+    assert animation.frame_index_at(times, 0.25) == 2
+    assert animation.frame_index_at(times, 9.0) == 3      # clamp high
+    assert animation.frame_index_at([], 1.0) == 0         # empty cache

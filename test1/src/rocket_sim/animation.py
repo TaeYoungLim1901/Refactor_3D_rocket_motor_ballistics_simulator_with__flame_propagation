@@ -114,6 +114,21 @@ def export_times(cache, duration, fps=EXPORT_FPS):
     return list(np.linspace(cache.times[0], cache.times[-1], n))
 
 
+def frame_index_at(times, t):
+    """Index of the cached frame on display at simulated time `t`: the last
+    frame whose timestamp is <= t, clamped to the ends.
+
+    This is the live-playback counterpart of `export_times`: the transport
+    maps WALL-CLOCK elapsed time onto simulated time and asks which frame
+    that is, instead of advancing one frame per timer tick -- which made the
+    on-screen playback speed `timer_fps * dt_macro`, the same
+    physics-parameter accident the export path had.
+    """
+    if not times:
+        return 0
+    return max(0, min(bisect.bisect_right(times, t) - 1, len(times) - 1))
+
+
 def build_meshes(cache, dx, dy, dz, origin=(0.0, 0.0, 0.0), outer_radius=None,
                  progress=None):
     """Extract meshes for every frame in a FrameCache (or a plain list of phi
