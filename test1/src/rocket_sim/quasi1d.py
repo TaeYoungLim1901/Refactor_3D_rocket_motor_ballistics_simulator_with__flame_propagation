@@ -29,13 +29,19 @@ from rocket_sim.constants import LR_ALPHA, LR_BETA
 _TINY = 1.0e-12
 
 
-def _cumulative_mass_flux(pb_profile, area_profile, r_profile, rho_p, dz):
-    """G(z_k) = (mass generated strictly upstream of k) / A(z_k), marching
-    from the closed head end (index 0, G=0 boundary condition) to the aft
-    end. Exclusive cumulative sum: station k's own local generation joins
-    the flow seen by k+1 onward, not k itself."""
+def _cumulative_mass_flux(pb_profile, area_profile, r_profile, rho_p, dz,
+                          mdot_inlet=0.0):
+    """G(z_k) = (mass flow strictly upstream of k) / A(z_k), marching from
+    the head end to the aft end. Exclusive cumulative sum: station k's own
+    local generation joins the flow seen by k+1 onward, not k itself.
+    `mdot_inlet` (kg/s) is the flow already entering at z=0 -- zero for a
+    single grain (closed head end, the historical boundary condition, and
+    0.0 + cumsum is bit-identical to the form it replaced); a downstream
+    grain in a stack receives the upstream grains' outflow here (Step 7.3,
+    the plan's g_inlet chain)."""
     mdot_local = rho_p * r_profile * pb_profile * dz
-    mdot_upstream = np.concatenate(([0.0], np.cumsum(mdot_local)[:-1]))
+    mdot_upstream = np.concatenate(
+        ([mdot_inlet], mdot_inlet + np.cumsum(mdot_local)[:-1]))
     return np.where(area_profile > _TINY, mdot_upstream / np.maximum(area_profile, _TINY), 0.0)
 
 
@@ -67,7 +73,8 @@ def _lenoir_robillard_erosive_term(g_profile, r0_profile, area_profile,
 
 def compute_local_burn_rate_profile(pb_profile, area_profile, p_lumped, dz,
                                      rho_p, a_si, n, r_gas, t0,
-                                     alpha=LR_ALPHA, beta=LR_BETA):
+                                     alpha=LR_ALPHA, beta=LR_BETA,
+                                     mdot_inlet=0.0):
     """Given the current per-z-slice burning perimeter density pb_profile
     (m, already zeroed at not-yet-ignited/inhibited slices by the caller)
     and port area area_profile (m^2), plus the current lumped chamber
@@ -90,14 +97,20 @@ def compute_local_burn_rate_profile(pb_profile, area_profile, p_lumped, dz,
     a_si, n, r_gas, t0 come from the caller's currently-selected propellant
     tab (SI: a_si in m/(s*Pa^n)), so a tabbed propellant's coefficients follow
     the chamber pressure from step to step.
+
+    mdot_inlet (kg/s, Step 7.3): mass flow entering the head end from
+    upstream grains in a stack. 0.0 -- the closed-head single-grain
+    boundary condition -- is bit-identical to the pre-7.3 form.
     """
     r0_uniform = saint_robert_si(p_lumped, a_si, n)
     g_provisional = _cumulative_mass_flux(
-        pb_profile, area_profile, np.full_like(pb_profile, r0_uniform), rho_p, dz)
+        pb_profile, area_profile, np.full_like(pb_profile, r0_uniform), rho_p, dz,
+        mdot_inlet)
     p_local = _pressure_profile_from_flux(g_provisional, p_lumped, r_gas, t0)
 
     r0_profile = saint_robert_si(p_local, a_si, n)
-    g_local = _cumulative_mass_flux(pb_profile, area_profile, r0_profile, rho_p, dz)
+    g_local = _cumulative_mass_flux(pb_profile, area_profile, r0_profile, rho_p, dz,
+                                    mdot_inlet)
 
     erosive_term = _lenoir_robillard_erosive_term(
         g_local, r0_profile, area_profile, pb_profile, rho_p, alpha, beta)

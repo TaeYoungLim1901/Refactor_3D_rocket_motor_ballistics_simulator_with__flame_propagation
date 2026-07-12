@@ -153,8 +153,8 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 6.4a | RocketCEA 스파이크 (타임박스) | S | headless | ✅ **가능** — cp314 휠 존재, KNSB Tc 1595K 검증 | |
 | 6.4b | 테이블 기반 열화학 | M | USER | ✅ 확인됨 (편집기 테이블 ab0bd61 포함) | fa18913 |
 | 7.1 | ChamberModel+GrainState3D 추출 (비트 동일) | L | headless | ✅ 골든 비트동일 | |
-| 7.2 | motor3d.py 다중 그레인 3D | L | USER | ✅ **← GUI 확인 대기** (0d 5% 기준 철회 — 헤더 참조) | |
-| 7.3 | quasi-1D g_inlet 체인 (erosive 시) | M | headless | ⬜ | |
+| 7.2 | motor3d.py 다중 그레인 3D | L | USER | ✅ 확인됨 (0d 5% 기준 철회 — 헤더 참조) | 1efbe47 |
+| 7.3 | quasi-1D g_inlet 체인 (erosive 시) | M | headless | ✅ OFF 비트동일 | |
 | 7.4 | 다중 그레인 3D 시각화 | M | USER | ⬜ | |
 | 8.1 | PyInstaller onedir 빌드 | L | USER | ⬜ | |
 | 8.2 | 아이콘/README/최종 스위프 | S | USER | ⬜ | |

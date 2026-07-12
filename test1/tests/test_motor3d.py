@@ -116,6 +116,43 @@ def test_partial_ignition_offsets_downstream_grains():
     assert float(stack.grains[1].t_ignite.min()) >= offset * 0.999
 
 
+def test_inlet_flux_default_is_bit_identical():
+    """Step 7.3's only quasi1d change: mdot_inlet. At the default 0.0 the
+    profiles must be BITWISE what they were (the erosive golden pins the
+    full 3D path; this pins the function in isolation)."""
+    import numpy as np
+    from rocket_sim import quasi1d
+    nz = 24
+    pb = np.linspace(0.02, 0.05, nz)
+    area = np.full(nz, 3.0e-4)
+    args = (pb, area, 5.0e6, 1.5e-3)
+    kwargs = dict(rho_p=1841.0, a_si=6.2e-5, n=0.32, r_gas=200.0, t0=1600.0)
+    base = quasi1d.compute_local_burn_rate_profile(*args, **kwargs)
+    with_kw = quasi1d.compute_local_burn_rate_profile(
+        *args, **kwargs, mdot_inlet=0.0)
+    for a, b in zip(base, with_kw):
+        assert np.array_equal(a, b)
+
+    # a real inlet raises the flux everywhere and the rate at the head
+    fed = quasi1d.compute_local_burn_rate_profile(
+        *args, **kwargs, mdot_inlet=0.05)
+    assert np.all(fed[1] >= base[1])
+    assert fed[1][0] > 0.0 and base[1][0] == 0.0
+    assert fed[0][0] >= base[0][0]
+
+
+def test_erosive_stack_chains_the_flux_downstream():
+    """With erosive on, the aft grain sees the forward grain's outflow: its
+    peak port mass flux must exceed the forward grain's from step one."""
+    stack = MotorSim3D([("bates", PARAMS)] * 2, VOXEL, AT, EPSILON,
+                       ignition_mode="full_core", igniter_mass=3.0e-3,
+                       erosive_enabled=True)
+    stack.step(0.05)
+    stack.step(0.05)
+    g_forward, g_aft = stack.g_profile
+    assert g_aft > g_forward > 0.0
+
+
 def test_worker_payload_surface_exists():
     stack = _motor(2)
     for name in ("t", "pc", "thrust", "ab", "phi", "m_prop",

@@ -167,6 +167,12 @@ class MotorSim3D:
         swept_total = 0.0
         ab_new_total = 0.0
         g_peaks = []
+        # Step 7.3: with erosive burning on, grain k+1's port receives the
+        # upstream grains' outflow at its head end (the plan's g_inlet
+        # chain). `live` is forward-to-aft, so a single carry suffices; a
+        # burned-out grain between live ones generates nothing and the carry
+        # passes through it unchanged.
+        mdot_carry = 0.0
         for i, grain, mask, ab_i, pb_i in live:
             if self.erosive_enabled:
                 area = geometry.compute_port_area_profile(
@@ -174,7 +180,12 @@ class MotorSim3D:
                 r_prof, g_prof, _ = quasi1d.compute_local_burn_rate_profile(
                     pb_i, area, chamber.pc, grain.grid.dz,
                     rho_p=chamber.rho_p, a_si=chamber.a_si, n=chamber.n,
-                    r_gas=chamber.r_gas, t0=chamber.t0)
+                    r_gas=chamber.r_gas, t0=chamber.t0,
+                    mdot_inlet=mdot_carry)
+                # This grain's (erosive-augmented) generation joins the flow
+                # the next grain sees.
+                mdot_carry += chamber.rho_p * float(
+                    np.sum(r_prof * pb_i)) * grain.grid.dz
             else:
                 r_prof = np.full(grain.grid.nz, saint_robert_si(
                     chamber.pc, chamber.a_si, chamber.n))
