@@ -59,9 +59,11 @@ class VizPanel(QWidget):
         self._play_timer.setInterval(int(round(1000.0 / PLAYBACK_FPS)))
         self._play_timer.timeout.connect(self._advance_frame)
 
-        self._grid_meta = None
-        self._outer_radius = None
-        self._cache = animation.FrameCache()
+        # Grain slots (Step 7.4): [(grid_meta, z_offset, outer_radius), ...]
+        # forward to aft, one FrameCache each. A single grain is a one-slot
+        # stack; set_grid wraps set_grids so pre-7.4 callers are untouched.
+        self._slots = None
+        self._caches = []
         self._meshes = []
         self._current_index = 0
         self._build_i = 0
@@ -76,9 +78,16 @@ class VizPanel(QWidget):
     # --- configuration / caching (called on the GUI thread, no rendering) ---
 
     def set_grid(self, grid, outer_radius=None):
-        self._grid_meta = (grid.dx, grid.dy, grid.dz, (grid.x[0], grid.y[0], grid.z[0]))
-        self._outer_radius = outer_radius
-        self._cache.clear()
+        self.set_grids([(grid, 0.0, outer_radius)])
+
+    def set_grids(self, slots):
+        """Adopt the run's grain slots: [(grid, z_offset, outer_radius), ...]
+        forward to aft (Step 7.4). Each grain renders on its own grid,
+        shifted axially by its offset in the stack."""
+        self._slots = [((grid.dx, grid.dy, grid.dz,
+                         (grid.x[0], grid.y[0], grid.z[0])), z_offset, od)
+                       for grid, z_offset, od in slots]
+        self._caches = [animation.FrameCache() for _ in slots]
         self._meshes = []
         self._display_mesh = None  # actor was just cleared; rebuilt per run
         self._play_timer.stop()
@@ -90,9 +99,8 @@ class VizPanel(QWidget):
         self._show_status("Computing... 3D playback builds when the run finishes.")
 
     def clear(self):
-        self._grid_meta = None
-        self._outer_radius = None
-        self._cache.clear()
+        self._slots = None
+        self._caches = []
         self._meshes = []
         self._display_mesh = None
         self._play_timer.stop()
@@ -102,15 +110,19 @@ class VizPanel(QWidget):
         self._set_controls_enabled(False)
         self.plotter.clear_actors()
 
-    def cache_frame(self, phi, t):
-        """Record one snapshot for later playback. Intentionally does not
-        render -- that is the whole point of the compute/visualise split."""
-        if self._grid_meta is None:
+    def cache_frame(self, phis, t):
+        """Record one snapshot for later playback -- one phi per slot (a
+        bare array is a one-slot stack). Intentionally does not render;
+        that is the whole point of the compute/visualise split."""
+        if self._slots is None:
             return
-        self._cache.add(phi, t)
+        if not isinstance(phis, (list, tuple)):
+            phis = [phis]
+        for cache, phi in zip(self._caches, phis):
+            cache.add(phi, t)
 
     def has_frames(self):
-        return len(self._cache) > 0
+        return bool(self._caches) and len(self._caches[0]) > 0
 
     # --- post-run mesh building ---
 
@@ -118,26 +130,36 @@ class VizPanel(QWidget):
         """Extract every cached frame's mesh (incrementally, to keep the UI
         responsive) and then enable the transport controls. Called once, by
         main_window, after the simulation has terminated."""
-        if self._grid_meta is None or len(self._cache) == 0:
+        if self._slots is None or not self.has_frames():
             return
-        self._meshes = [None] * len(self._cache)
+        self._meshes = [None] * len(self._caches[0])
         self._build_i = 0
         self._set_controls_enabled(False)
-        self._show_status(f"Building animation... 0/{len(self._cache)}")
+        self._show_status(f"Building animation... 0/{len(self._meshes)}")
         QTimer.singleShot(0, self._build_next_chunk)
 
     def _build_next_chunk(self):
-        if self._grid_meta is None:
+        if self._slots is None:
             return
-        dx, dy, dz, origin = self._grid_meta
-        end = min(self._build_i + BUILD_CHUNK, len(self._cache))
+        end = min(self._build_i + BUILD_CHUNK, len(self._meshes))
         for i in range(self._build_i, end):
-            self._meshes[i] = animation.frame_to_mesh(
-                self._cache.phis[i], dx, dy, dz, origin=origin,
-                outer_radius=self._outer_radius)
+            parts = []
+            for (meta, z_offset, od), cache in zip(self._slots, self._caches):
+                dx, dy, dz, (x0, y0, z0) = meta
+                mesh = animation.frame_to_mesh(
+                    cache.phis[i], dx, dy, dz,
+                    origin=(x0, y0, z0 + z_offset), outer_radius=od)
+                if mesh is not None and mesh.n_points > 0:
+                    parts.append(mesh)
+            if not parts:
+                self._meshes[i] = pv.UnstructuredGrid()
+            elif len(parts) == 1:      # the single-grain path, exactly as before
+                self._meshes[i] = parts[0]
+            else:
+                self._meshes[i] = pv.merge(parts)
         self._build_i = end
-        self._show_status(f"Building animation... {end}/{len(self._cache)}")
-        if end < len(self._cache):
+        self._show_status(f"Building animation... {end}/{len(self._meshes)}")
+        if end < len(self._meshes):
             QTimer.singleShot(0, self._build_next_chunk)
         else:
             self._finish_build()
@@ -173,10 +195,11 @@ class VizPanel(QWidget):
         results slider's hook (Step 5.3). Frames only cover the burning phase
         (nothing is cached through blowdown), so a tail-end t parks on the
         last frame. No-op until build_playback has finished."""
-        if not self._meshes or self._meshes[-1] is None or not self._cache.times:
+        if not self._meshes or self._meshes[-1] is None or not self._caches \
+                or not self._caches[0].times:
             return
-        index = min(range(len(self._cache.times)),
-                    key=lambda i: abs(self._cache.times[i] - t))
+        times = self._caches[0].times
+        index = min(range(len(times)), key=lambda i: abs(times[i] - t))
         self._show_frame(index)
 
     def _toggle_play(self):
@@ -234,7 +257,8 @@ class VizPanel(QWidget):
         self.slider.blockSignals(True)
         self.slider.setValue(index)
         self.slider.blockSignals(False)
-        t = self._cache.times[index] if index < len(self._cache.times) else 0.0
+        times = self._caches[0].times if self._caches else []
+        t = times[index] if index < len(times) else 0.0
         self.time_label.setText(f"t = {t:.3f} s   frame {index + 1}/{len(self._meshes)}")
 
     # --- export ---

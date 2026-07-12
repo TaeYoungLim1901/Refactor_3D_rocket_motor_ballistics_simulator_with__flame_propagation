@@ -91,6 +91,25 @@ def main():
     print(f"0D run returned {window.plot_panel.sample_count()} samples, "
           f"peak Pc {max(pc):.3f} MPa")
 
+    # Multi-grain 3D with the view enabled (Step 7.4): two grains cache one
+    # phi per slot, and build_playback merges them into stacked meshes.
+    from rocket_sim.motor import default_motor
+    panel._grains.append(default_motor().grains[0])
+    panel._refresh_grain_list()
+    panel.chamber_length.setValue(220.0)
+    panel.engine_combo.setCurrentIndex(panel.engine_combo.findData("3d"))
+    panel.max_time.setValue(0.15)                  # a few macro steps
+    window.start()
+    pump(app, lambda: not window._running and window._step_count > 1, 300.0,
+         "the multi-grain 3D run never finished")
+    assert len(window.viz_panel._slots) == 2, "viz did not get both slots"
+    pump(app, lambda: window.viz_panel.play_button.isEnabled(), 120.0,
+         "multi-grain playback never finished building")
+    meshes = window.viz_panel._meshes
+    assert meshes and all(m is not None for m in meshes)
+    assert meshes[0].n_points > 0
+    print(f"multi-grain viz: 2 slots, {len(meshes)} stacked frames built")
+
     window.close()
     app.processEvents()
     print("SMOKE OK")

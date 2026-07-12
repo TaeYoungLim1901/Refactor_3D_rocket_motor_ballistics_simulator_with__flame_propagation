@@ -694,7 +694,18 @@ class MainWindow(QMainWindow):
             warn_over_soft_limit=False,   # _confirm_grid_cost already asked
         )
         if self.viz_panel is not None:
-            self.viz_panel.set_grid(grid, outer_radius=cfg["params"].outer_radius)
+            # One viz slot per grain (Step 7.4), each on the grid the engine
+            # itself uses, offset axially by its position in the stack.
+            slots, z_offset = [], 0.0
+            for g in config.grains:
+                p = g.to_params()
+                slot_grid = grid if not slots and len(config.grains) == 1 else \
+                    geometry.make_grid_isotropic(
+                        p.outer_radius, p.length, cfg["voxel_size"],
+                        warn_over_soft_limit=False)
+                slots.append((slot_grid, z_offset, p.outer_radius))
+                z_offset += p.length
+            self.viz_panel.set_grids(slots)
         prefs = units.preferences
         labels = (f"Pc [{prefs.label('pressure')}]",
                   f"F [{prefs.label('force')}]",
@@ -774,10 +785,11 @@ class MainWindow(QMainWindow):
         # phi is static through the post-burnout blowdown tail, so cache only
         # while still burning, plus one final frame at the burnout instant.
         if self.viz_panel is not None:
+            frame = result.get("phis", result["phi"])   # 7.4: one per grain
             if not result["burned_out"]:
-                self.viz_panel.cache_frame(result["phi"], result["t"])
+                self.viz_panel.cache_frame(frame, result["t"])
             elif not self._cached_burnout:
-                self.viz_panel.cache_frame(result["phi"], result["t"])
+                self.viz_panel.cache_frame(frame, result["t"])
                 self._cached_burnout = True
 
         finished = (not result["active"]) or (

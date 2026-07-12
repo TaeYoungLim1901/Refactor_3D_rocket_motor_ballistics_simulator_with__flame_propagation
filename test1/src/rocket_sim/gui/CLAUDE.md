@@ -23,6 +23,15 @@ never touches numpy/VTK state directly.
   surfaced at Start (`_validated_config`): >1 grain on 3d, endburner on 3d.
   The editor never hides shapes to enforce engine limits.
 
+## Multi-grain viz (Step 7.4)
+- VizPanel renders SLOTS: `set_grids([(grid, z_offset, outer_radius), ...])`
+  forward-to-aft, one FrameCache per slot; `set_grid` wraps a one-slot stack
+  (pre-7.4 callers untouched). `cache_frame` takes one phi per slot (a bare
+  array = one slot); build merges the per-slot meshes (origins shifted by
+  z_offset) into one stacked mesh per frame -- the single-grain path yields
+  the identical un-merged mesh. Worker payloads carry `phis` (one per
+  grain) beside the legacy `phi` key (append-only contract).
+
 ## VTK is lazy (Step 5.2) — keep it that way
 - `main_window` does NOT import viz_panel at module level. The 3D View tab
   holds a checkbox; its first toggle runs the import (`_enable_viz`) and

@@ -114,6 +114,10 @@ class SimWorker(QObject):
             "thrust": self.sim.thrust,
             "ab": self.sim.ab,
             "phi": self.sim.phi,
+            # Step 7.4: one phi per grain (a single grain is a 1-list); the
+            # legacy "phi" key stays per the append-only payload contract.
+            "phis": ([p for _, p in self.sim.phis]
+                     if hasattr(self.sim, "phis") else [self.sim.phi]),
             "active": True,
             "burned_out": False,
             "m_prop": self.sim.m_prop,
@@ -132,6 +136,8 @@ class SimWorker(QObject):
             "thrust": self.sim.thrust,
             "ab": self.sim.ab,
             "phi": self.sim.phi,
+            "phis": ([p for _, p in self.sim.phis]
+                     if hasattr(self.sim, "phis") else [self.sim.phi]),
             "active": active,
             "m_prop": self.sim.m_prop,
             "port_area0": self.sim.port_area_initial,
