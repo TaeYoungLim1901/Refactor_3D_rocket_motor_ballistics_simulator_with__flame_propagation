@@ -23,6 +23,15 @@ own `grain_shapes.core_boundary_radius` — it is a real star-grain cross-sectio
 the same `r(θ)` the level set is seeded from, not a lookalike. Rerun the tool if
 the star parameterization ever changes.
 
+**Custom icon:** `python tools/make_icon.py --from your_image.png` — anything
+Pillow reads; non-square images are padded to square with transparency, ≥ 256 px
+looks sharpest. The tool writes both the exe resource (`rocket_sim.ico`) and the
+runtime window icon (`src/rocket_sim/data/icon.png`, set on the QApplication in
+`gui/app.py` — title bar, Alt-Tab and source-tree runs never read the exe
+resource). Rebuild afterwards. Windows Explorer **caches** exe icons: if the old
+icon lingers on the new exe, rename the exe or restart Explorer — the file is
+correct.
+
 The exe's version comes from `rocket_sim.__version__` (one place), through
 `version_info.py`, so the Properties tab and Help ▸ About cannot drift apart.
 `version_info.py` is **imported by the spec** and handed to `EXE(version=...)` as

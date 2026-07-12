@@ -1,27 +1,50 @@
-"""Generate packaging/rocket_sim.ico (MASTER_PLAN Step 8.2).
+"""Generate the application icon (MASTER_PLAN Step 8.2).
 
-The icon is a star-grain cross-section drawn from `grain_shapes.core_boundary_
-radius` -- the SAME r(theta) the simulator seeds its level set from. So the
-picture on the taskbar is literally the geometry the program burns, not a
-lookalike traced by hand. If the star parameterization ever changes, rerun this.
+Two modes:
 
-    python tools/make_icon.py
+    python tools/make_icon.py                      # default star-grain icon
+    python tools/make_icon.py --from my_image.png  # any image you like
 
-Supersampled 8x and box-filtered down, because the whole thing has to survive
-being 16 px wide.
+The default icon is a star-grain cross-section drawn from `grain_shapes.
+core_boundary_radius` -- the SAME r(theta) the simulator seeds its level set
+from, so the taskbar picture is literally the geometry the program burns.
+`--from` accepts anything Pillow reads (PNG/JPG/...); a non-square image is
+padded to square with transparency, never cropped, and a source >= 256 px
+looks sharpest.
+
+Both modes write BOTH outputs:
+
+    packaging/rocket_sim.ico       the exe resource (multi-size, 256..16),
+                                   consumed by rocket_sim.spec
+    src/rocket_sim/data/icon.png   the runtime window icon -- ships inside the
+                                   bundle via the spec's rocket_sim/data
+                                   mapping; gui/app.py puts it on the
+                                   QApplication (title bar / Alt-Tab / running
+                                   taskbar entry, and source-tree runs, none of
+                                   which read the exe resource)
+
+Rebuild (packaging/build.ps1) after changing the icon. Windows Explorer caches
+exe icons aggressively: if the OLD icon lingers on the new exe, rename the exe
+or restart Explorer -- the file itself is correct.
+
+The star render is supersampled 8x and box-filtered down, because the whole
+thing has to survive being 16 px wide.
 """
 
+import argparse
 import sys
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
 
 from rocket_sim.grain_shapes import StarGrainParams, core_boundary_radius  # noqa: E402
 
-OUT = Path(__file__).resolve().parents[1] / "packaging" / "rocket_sim.ico"
+ICO_OUT = ROOT / "packaging" / "rocket_sim.ico"
+PNG_OUT = ROOT / "src" / "rocket_sim" / "data" / "icon.png"
 SIZES = [256, 128, 64, 48, 32, 16]
 SS = 8                      # supersampling factor
 
@@ -75,16 +98,42 @@ def render(px):
     return Image.fromarray(np.clip(small, 0, 255).astype(np.uint8), "RGBA")
 
 
+def frames_from_image(path):
+    """One frame per icon size from a user-supplied raster image. Non-square
+    input is padded to square with transparency -- padding cannot destroy a
+    logo, cropping can."""
+    img = Image.open(path).convert("RGBA")
+    side = max(img.size)
+    square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    square.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
+    if side < SIZES[0]:
+        print(f"note: {Path(path).name} is {img.width}x{img.height} px; "
+              f"upscaling to {SIZES[0]} -- a >= {SIZES[0]} px source is sharper")
+    return [square.resize((s, s), Image.LANCZOS) for s in SIZES]
+
+
 def main():
-    frames = [render(s) for s in SIZES]
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    frames[0].save(OUT, format="ICO",
+    parser = argparse.ArgumentParser(
+        description="Write packaging/rocket_sim.ico + src/rocket_sim/data/icon.png")
+    parser.add_argument(
+        "--from", dest="source", metavar="IMAGE",
+        help="use this image instead of the generated star-grain cross-section")
+    args = parser.parse_args()
+
+    if args.source:
+        frames = frames_from_image(Path(args.source))
+    else:
+        frames = [render(s) for s in SIZES]
+
+    ICO_OUT.parent.mkdir(parents=True, exist_ok=True)
+    frames[0].save(ICO_OUT, format="ICO",
                    sizes=[(s, s) for s in SIZES],
                    append_images=frames[1:])
-    print(f"wrote {OUT}  ({OUT.stat().st_size:,} bytes, sizes {SIZES})")
-    png = OUT.with_suffix(".png")
-    frames[0].save(png)
-    print(f"wrote {png}  (256 px preview)")
+    print(f"wrote {ICO_OUT}  ({ICO_OUT.stat().st_size:,} bytes, sizes {SIZES})")
+    PNG_OUT.parent.mkdir(parents=True, exist_ok=True)
+    frames[0].save(PNG_OUT)
+    print(f"wrote {PNG_OUT}  (256 px, runtime window icon)")
+    print("rebuild the exe (packaging/build.ps1) to apply")
 
 
 if __name__ == "__main__":
