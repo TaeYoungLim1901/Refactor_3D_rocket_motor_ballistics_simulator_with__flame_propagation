@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
     QMainWindow, QMessageBox, QScrollArea, QTabWidget, QVBoxLayout, QWidget)
 
+import rocket_sim
 from rocket_sim import geometry
 from rocket_sim.alerts import AlertLevel
 from rocket_sim.ext import hardware
@@ -389,7 +390,8 @@ class MainWindow(QMainWindow):
     def _show_about(self):
         QMessageBox.about(
             self, "About",
-            "<b>Solid Rocket Motor Internal Ballistics Simulator</b><br><br>"
+            "<b>Solid Rocket Motor Internal Ballistics Simulator</b><br>"
+            f"Version {rocket_sim.__version__}<br><br>"
             "Engines: 3D level-set burnback, 0D quasi-steady, 0D transient "
             "chamber ODE. SI throughout; display units are preferences.<br><br>"
             "The 0D quasi-steady engine reproduces "

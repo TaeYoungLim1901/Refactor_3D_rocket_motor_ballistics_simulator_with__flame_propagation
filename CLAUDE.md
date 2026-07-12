@@ -73,9 +73,11 @@ level-set burnback + chamber ODE + quasi-1D erosive burning, PySide6 GUI).
   `test1/tests/` — pytest. Each has its own CLAUDE.md with editing rules and
   known pitfalls — **read the one for the folder you touch before editing**.
 - Root `src/rocket_sim/` is a LEGACY version kept for reference. Never edit.
-- Regression baseline: `test1/motor_data.csv`. Run/verify instructions and
-  environment gotchas (git path, offscreen-VTK crash, NumPy 2.x, PowerShell
-  quoting): `test1/CLAUDE.md`.
+- Regression baseline: `test1/tests/golden/` — the 3D goldens (bit-identical,
+  rtol 1e-12) and the openMotor parity set. `test1/motor_data.csv` is a
+  superseded Step-3-era artifact; do NOT verify against it. Run/verify
+  instructions and environment gotchas (git path, offscreen-VTK crash,
+  NumPy 2.x, PowerShell quoting): `test1/CLAUDE.md`.
 - Workflow: surgical steps, one commit per step, headless verification
   against the baseline, then a user GUI-confirmation gate before the next
   step. State expected physics deviations numerically before coding.

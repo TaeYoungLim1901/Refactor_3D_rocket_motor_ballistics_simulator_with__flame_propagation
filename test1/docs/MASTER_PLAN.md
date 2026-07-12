@@ -4,7 +4,23 @@
 > 각 Step 완료 시 아래 상태 체크리스트와 메모리(`srm-refactor-progress.md`)를 갱신한다.
 > 1 Step = 1 커밋. "USER 게이트" 스텝은 사용자 GUI 확인 후 다음 진행. §8 공통 규칙은 binding.
 
-## ▶ 다음에 할 일: Phase 8 (8.1 PyInstaller onedir → 8.2 최종 스위프)
+## ▶ 다음에 할 일: **USER 최종 인수 게이트 (7.5 / 8.1 / 8.2)** — 코딩은 전 Phase 완료
+
+**전 Phase(0–8) 코딩 완료.** 495 테스트 통과, frozen selftest 11/11,
+`dist/RocketSim/RocketSim.exe` (806 MB, v1.0.0).
+
+**게이트 3건을 한 번에 확인하면 끝난다** — `dist\RocketSim\RocketSim.exe` 실행 후:
+1. **7.5** — 3D 런 1회. peak Pc가 이전보다 **약 13% 낮게** 나오는 게 정상(GUI 기본 Nakka 모터:
+   8.02 → 6.94 MPa). 총역적·Delivered ISP는 거의 불변이어야 한다(이게 올바른 서명 — 아래 7.5 절).
+2. **8.1** — 3D View 체크 → 3D 시뮬 → **애니메이션 export (gif/mp4 둘 다)**. VTK 인터랙터는
+   실제 디스플레이가 필요해 selftest가 유일하게 못 덮는 부분.
+3. **8.2** — 아이콘/Help▸About 버전(1.0.0)/README.
+
+**8.1 게이트에서 이미 결함 1건이 잡혔다**: 애니메이션 export가 exe에서 gif/mp4 둘 다 실패
+(소스에선 정상). 원인은 imageio가 **import 시점에 자기 dist-info 메타데이터를 읽는데**
+`collect_submodules`가 메타데이터를 안 모아 `PackageNotFoundError`가 났고, **그게
+`ModuleNotFoundError`의 서브클래스**라 pyvista의 가드가 "pip install imageio"로 **오보**한 것.
+→ `collect_all`(=`copy_metadata`)로 수정 + ffmpeg 바이너리 동봉. 4318c3a. 상세는 8.1 절.
 
 **7.5 완료 — 3D↔0D 절대 편차의 원인 규명·수정 (물리 변경, 골든 3종 재생성).**
 7.2 헤더가 "미해결 물리 과제"로 등재했던 **3D 7.94 vs 0d_ode 6.51 MPa (+22%) / 소형 −28%**의 정체는
@@ -191,8 +207,8 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 7.3 | quasi-1D g_inlet 체인 (erosive 시) | M | headless | ✅ OFF 비트동일 | |
 | 7.4 | 다중 그레인 3D 시각화 | M | USER | ✅ 확인됨 (점화 지적은 실측 반증 — 헤더 참조) | 7552be5 |
 | **7.5** | **level-set 경계조건 결함 수정** (끝면 고착 → 3D↔0D +17%→+1.4%; 골든 재생성) | **M** | **USER** | ✅ **← GUI 확인 대기** | bde7074 |
-| 8.1 | PyInstaller onedir 빌드 (+`--selftest` 10종) | L | USER | ✅ **← exe 실행 확인 대기** (py3.14 리스크 무효) | |
-| 8.2 | 아이콘/README/최종 스위프 | S | USER | ⬜ | |
+| 8.1 | PyInstaller onedir 빌드 (+`--selftest` 11종) | L | USER | ✅ **← exe 실행 확인 대기** (py3.14 리스크 무효; export 결함 1건 발견·수정) | 29f9cbc + 4318c3a |
+| 8.2 | 아이콘/버전/README/최종 스위프 | S | USER | ✅ **← 최종 인수 대기** (495 테스트, frozen 11/11) | |
 
 ---
 
@@ -870,8 +886,20 @@ mass_balance_ratio (측정 불가) → 0.997, 역적의 격자 수렴성 없음 
   **selftest가 이 결함을 잡아 빌드를 실패시켰다** — export 체크가 실제 .gif/.mp4 파일을 쓰기 때문
   (import만 했으면 통과했을 것). 이것이 selftest를 두는 이유의 실증.
   **Gate: USER — exe 직접 실행 후 3D View 체크 → 3D 1회 → 애니메이션 export(gif/mp4) 1회.**
-- **8.2 (S)** 아이콘/버전 리소스/README/CLAUDE.md 전체 최종화, 전체 테스트+패리티+골든 스위프,
-  MASTER_PLAN 상태 완료 표기. **Gate: USER 최종 인수**.
+- **8.2 (S, 코딩 완료 — USER 최종 인수 대기)** 아이콘/버전 리소스/README/CLAUDE.md 최종화 + 최종 스위프.
+  **아이콘은 생성물**(`tools/make_icon.py`): 시뮬레이터 자신의 `grain_shapes.core_boundary_radius`로 그린
+  **실제 star 그레인 단면** — 레벨셋을 시드하는 바로 그 r(θ)다(손으로 흉내낸 그림이 아님).
+  버전은 `rocket_sim.__version__` **단일 출처** → `packaging/version_info.py` → exe 리소스 + Help▸About
+  (둘이 어긋날 수 없음). **함정**: `version_info.py`의 *경로*를 `EXE(version=...)`에 넘기면 PyInstaller가
+  그 파일을 **하나의 bare expression으로 `eval()`** 하므로 import가 있는 모듈은
+  `Failed to deserialize VSVersionInfo...`로 죽는다 → spec이 **import해서 객체로** 넘긴다
+  (`api.py:618`이 `VSVersionInfo` 객체를 직접 받는다).
+  `test1/README.md` 재작성(구버전은 py3.13·없는 `docs/assumptions.md`·없는 CLI 진입점을 안내하고 있었음):
+  3엔진 표, 형상 목록, 파일 포맷, **정직한 정확도 절**(패리티 수치 + erosive OFF 근거 + "테스트를 대체하지
+  않는다"), **openMotor 크레딧(D8 요구)**. 루트 CLAUDE.md의 회귀 기준을 `motor_data.csv`(폐기됨) →
+  `tests/golden/`으로 정정. test1/CLAUDE.md에 패키징 절 + Bash cwd 함정 추가.
+  최종 스위프: **495 테스트 통과**, 패리티+골든+질량보존 102개 명시 통과, frozen selftest **11/11**,
+  exe 리소스 확인(ProductName/FileVersion 1.0.0/LegalCopyright). **Gate: USER 최종 인수**.
 
 ---
 

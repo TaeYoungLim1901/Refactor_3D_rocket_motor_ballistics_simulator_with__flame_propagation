@@ -31,8 +31,20 @@ import the clone.
 - **NumPy 2.x**: `np.trapz` was removed → use `np.trapezoid`.
 - Interpreter: `test1\venv\Scripts\python.exe` with `PYTHONPATH=test1\src`.
   The venv is **Python 3.14.6** (not 3.13 — pycache tags say cpython-314).
-  PyInstaller is NOT installed yet (it lands in Phase 8).
 - Run GUI: `test1\run_simulator.bat` (or `python -m rocket_sim.gui.app`).
+- **Bash tool: `cd /d/vibecoding/test1 &&` first, every time.** Its cwd resets to
+  the repo root, where the LEGACY `tests/conftest.py` gets picked up and fails
+  with `ModuleNotFoundError: skfmm`.
+
+## Packaging (Step 8.1/8.2)
+
+`packaging\build.ps1` → `dist\RocketSim\RocketSim.exe` (onedir, ~806 MB).
+PyInstaller 6.21 works on py3.14; the plan's separate build venv is not needed.
+**The build fails unless the frozen exe's `--selftest` exits 0** — and that is
+load-bearing, not ceremony: a PyInstaller bundle starts fine and dies three
+clicks into the UI. It already caught a real one (animation export). Read
+`packaging/README.md` before touching the spec; the imageio metadata story there
+is the one to know.
 - Tests: `python -m pytest test1/tests/` (pytest 9 available in the venv).
 - `QT_QPA_PLATFORM=offscreen` works for pure-Qt/matplotlib code but **VTK
   (QtInteractor in viz_panel) crashes offscreen** ("failed to get valid pixel

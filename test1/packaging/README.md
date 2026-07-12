@@ -12,7 +12,23 @@ frozen exe's `--selftest` exits 0 — see below for why that gate is not optiona
 | `rocket_sim.spec` | the onedir spec: datas, hiddenimports, excludes |
 | `rthook_env.py` | PyInstaller **runtime** hook — runs inside the frozen app |
 | `build.ps1` | build + verify. Fails the build on a bad bundle. |
-| `../src/rocket_sim/selftest.py` | the 10 checks `--selftest` runs |
+| `version_info.py` | the Windows VERSIONINFO resource |
+| `rocket_sim.ico` | the icon — generated, see below |
+| `../src/rocket_sim/selftest.py` | the 11 checks `--selftest` runs |
+
+## Icon and version
+
+`rocket_sim.ico` is **generated**, by `tools/make_icon.py`, from the simulator's
+own `grain_shapes.core_boundary_radius` — it is a real star-grain cross-section,
+the same `r(θ)` the level set is seeded from, not a lookalike. Rerun the tool if
+the star parameterization ever changes.
+
+The exe's version comes from `rocket_sim.__version__` (one place), through
+`version_info.py`, so the Properties tab and Help ▸ About cannot drift apart.
+`version_info.py` is **imported by the spec** and handed to `EXE(version=...)` as
+a `VSVersionInfo` object. Do not pass its *path* instead: that code path `eval()`s
+the file as a single bare expression and a module with imports in it dies with
+`Failed to deserialize VSVersionInfo from text-based representation!`.
 
 ## The py3.14 risk is void
 

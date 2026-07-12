@@ -9,12 +9,19 @@ onedir, not onefile: onefile unpacks ~400 MB of VTK to a temp dir on EVERY
 launch, which takes seconds and defeats the numba cache. MASTER_PLAN D-decision.
 """
 
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 PROJECT = Path(SPECPATH).parent          # noqa: F821 -- SPECPATH is injected
 SRC = PROJECT / "src"
+
+# The version resource is built as an OBJECT and handed to EXE(version=...).
+# Passing this file's PATH instead makes PyInstaller eval() it as one bare
+# expression, which a module with imports cannot be.
+sys.path.insert(0, str(PROJECT / "packaging"))
+from version_info import VERSION_INFO      # noqa: E402
 
 datas = [
     # ext/thermochem.py resolves these as Path(__file__).parents[1]/"data",
@@ -114,7 +121,10 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=None,            # Step 8.2
+    # Step 8.2. The icon is a star-grain cross-section drawn from the
+    # simulator's own core_boundary_radius -- regenerate with tools/make_icon.py.
+    icon=str(PROJECT / "packaging" / "rocket_sim.ico"),
+    version=VERSION_INFO,
 )
 
 coll = COLLECT(
