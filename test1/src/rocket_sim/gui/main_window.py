@@ -812,6 +812,8 @@ class MainWindow(QMainWindow):
             meta = dict(self._stats_meta or {})
             meta["port_area0"] = result.get("port_area0")
             meta["g_peak"] = self._g_peak
+            # cumulative, so the final payload carries the run's total
+            meta["sliver_mass"] = result.get("sliver_mass", 0.0)
             self.stats_panel.update_stats(
                 self._history, m_prop=result.get("m_prop"), meta=meta)
             # The finished 3D history as an exportable channel table, under

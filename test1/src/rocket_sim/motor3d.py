@@ -121,6 +121,12 @@ class MotorSim3D:
         """[(grid, phi), ...] forward to aft -- the 7.4 visualization feed."""
         return [(g.grid, g.phi) for g in self.grains]
 
+    @property
+    def sliver_mass_total(self):
+        """Cumulative propellant written off as failed slivers, whole stack
+        (kg) -- the worker reports it to the stats panel."""
+        return sum(g.sliver_mass_total for g in self.grains)
+
     def _blowdown_step(self, dt_macro):
         dt = self.chamber.blowdown(dt_macro, self.vc)
         self.m_out = self.chamber.mass_flow_out()

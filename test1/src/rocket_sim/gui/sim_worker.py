@@ -123,6 +123,7 @@ class SimWorker(QObject):
             "m_prop": self.sim.m_prop,
             "port_area0": self.sim.port_area_initial,
             "g_max": 0.0,
+            "sliver_mass": 0.0,
         })
 
     @Slot()
@@ -144,6 +145,10 @@ class SimWorker(QObject):
             # peak local port mass flux this step (quasi-1D G profile), for
             # the stats panel's peak-mass-flux metric
             "g_max": float(self.sim.g_profile.max()),
+            # cumulative propellant written off as failed slivers (kg) --
+            # the stats panel reports it so a thin-fin grain's delivered ISP
+            # is read against the mass that actually burned, not silently
+            "sliver_mass": float(self.sim.sliver_mass_total),
             # burnout flag drives the frame cache: phi is static during the
             # post-burnout blowdown, so main_window stops caching duplicate
             # frames once this goes True (see MainWindow._on_step_done).

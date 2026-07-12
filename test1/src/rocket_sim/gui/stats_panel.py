@@ -58,6 +58,7 @@ _FIELDS_RIGHT = [
     ("cf_ideal", "Ideal thrust coefficient"),
     ("cf_delivered", "Delivered thrust coefficient"),
     ("g_peak", "Peak mass flux"),
+    ("sliver_mass", "Sliver mass written off"),
     # Hardware sizing (Step 6.3); populated only when a case wall is set.
     ("meop", "MEOP"),
     ("case_wall", "Case wall (vs minimum)"),
@@ -198,6 +199,20 @@ class StatsPanel(QWidget):
         g_peak = meta.get("g_peak")
         if g_peak:
             self._labels["g_peak"].setText(f"{g_peak:.1f} kg/(m²·s)")
+        # Propellant the 3D engine wrote off as structurally-failed slivers
+        # (thin isolated fragments break up in a real chamber instead of
+        # burning at their own tiny surface -- deliberate physics, see
+        # ballistics.GrainState3D.consume_slivers). On thin-fin shapes this
+        # reaches ~9% of the load and is most of why the 3D impulse sits
+        # below the 0D engines', which burn every sliver -- the user must
+        # SEE that, not discover it in a Delivered-ISP discrepancy. Hidden
+        # ("--") when zero or on the 0D engines, where the concept does not
+        # exist.
+        sliver = meta.get("sliver_mass")
+        if sliver and m_prop:
+            self._labels["sliver_mass"].setText(
+                f"{prefs.from_si('mass', sliver):.2f} {prefs.label('mass')} "
+                f"({100.0 * sliver / m_prop:.1f}% of load)")
 
         # Hardware sizing rows (Step 6.3): the same size_case the post-run
         # warning uses, so the row and the alert cannot disagree.
