@@ -9,6 +9,9 @@ preference and never touch the saved document.
 
 ## Run it
 
+**New here? Start with the beginner's guide:
+[`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)** (한국어 — 처음 쓰는 사람용, 수식 없음).
+
 **Packaged (nothing to install):** run `RocketSim.exe` from a build produced by
 [`packaging/build.ps1`](packaging/README.md).
 
