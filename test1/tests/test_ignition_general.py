@@ -66,6 +66,26 @@ def test_mask_conical_field_valid(shape, params):
     assert tf.max() > 0.0 and tf_late.max() > 0.0
 
 
+@pytest.mark.parametrize("shape,params", [
+    ("bates", BatesGrainParams(0.030, 0.010, 0.100)),      # r(theta) branch
+    ("dgrain", DGrainParams(0.030, 0.015, 0.100)),         # 2D-SDF branch
+])
+def test_aft_seed_never_ignites_before_zero(shape, params):
+    """The seed must snap to a grid node ON the grain. The grid's z extent can
+    overshoot z = length by up to one voxel (0.7 mm on a 100 mm grain ->
+    z_max = 100.1 mm), and snapping a 100% seed to that overshoot node made
+    t_hinge = (length - z_seed)/v_flame NEGATIVE: the aft end face 'ignited'
+    3 ms before the seed did. Bit-identical wherever the nearest node already
+    lay on the grain (every golden uses a 0% seed)."""
+    grid = geometry.make_grid_isotropic(params.outer_radius, params.length,
+                                        0.7e-3)
+    assert grid.z[-1] > params.length          # the overshoot must exist here
+    zs = ignition.seed_height_to_z(100.0, params.length)
+    tf = ignition.compute_ignition_time_field(grid, shape, params, zs, V)
+    assert tf.min() >= 0.0
+    assert tf.min() == 0.0                     # and the seed itself is at t=0
+
+
 def test_seed_at_z_gives_zero_there():
     """Every cross-section at the seed z-station whose core-wall route wins
     ignites at t=0."""

@@ -58,7 +58,15 @@ def _ignition_time_from_dist_core(grid, dist_core, z_seed, length, v_flame):
     (see compute_ignition_time_field for the full derivation). dist_core is
     (nx, ny) [constant cross-section] or (nx, ny, nz) [conical]."""
     z = grid.z
-    z_seed = z[np.argmin(np.abs(z - z_seed))]  # snap to a grid node (see below)
+    # Snap the seed to a grid node ON THE GRAIN. The grid's z extent can
+    # overshoot z = length by up to one voxel (geometry.isotropic_grid_dims),
+    # and snapping to that overshoot node put the seed past the aft face:
+    # t_hinge = (length - z_seed)/v_flame went NEGATIVE (-3 ms at a 100%
+    # seed), i.e. the aft end face "ignited" before the seed did. Restricting
+    # the candidates to z <= length is bit-identical for every seed that
+    # already snapped inside (z[0] = 0, so the set is never empty).
+    on_grain = z[z <= length]
+    z_seed = on_grain[np.argmin(np.abs(on_grain - z_seed))]
     if dist_core.ndim == 2:
         dist_core = np.broadcast_to(dist_core[:, :, None], (grid.nx, grid.ny, grid.nz))
 
