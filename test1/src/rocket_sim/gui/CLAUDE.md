@@ -165,6 +165,20 @@ never touches numpy/VTK state directly.
   changes), atomic: if bore - 2(liner+tube) would invalidate any grain,
   nothing changes.
 
+## Thermochem tab generation (Step 6.4b)
+- The editor's "Generate tabs from thermochem..." refills k/T0/M from NASA
+  CEA (live rocketcea when importable, the baked
+  `data/thermochem/*.json` otherwise) while every band KEEPS the (a, n) of
+  whichever current tab covers its midpoint -- thermochemistry never touches
+  the ballistic law. Nothing lands in the library until the user saves.
+- M is the EFFECTIVE-M convention (`ext/thermochem.effective_molar_mass`):
+  CEA's raw chamber MW must NOT go into a tab -- our frozen-flow c* formula
+  would overstate CEA's equilibrium c* by several percent. Solve M so our
+  formula reproduces CEA's c*; on KNSB this lands at 39.8 g/mol, on top of
+  openMotor's effective 39.9 (the external cross-check). Generated tabs mean
+  psi = 0 -- the two-phase effect is already inside M_eff; layering Step
+  6.2's psi on a generated tab double-counts.
+
 ## Test-data overlay & characterization (Step 6.1)
 - `ext/characterize.py` + `fileio/testdata.py` are Qt-free; NO engine imports
   them (adding/removing an extension can never move a golden — pinned by the

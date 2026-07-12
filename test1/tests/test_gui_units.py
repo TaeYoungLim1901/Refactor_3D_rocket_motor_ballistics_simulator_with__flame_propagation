@@ -215,6 +215,37 @@ def test_the_editor_round_trips_the_twophase_fields(app):
     assert editor._build_propellant() == prop
 
 
+def test_generate_tabs_from_thermochem_keeps_a_n(app, monkeypatch):
+    """Step 6.4b: the editor's generate action refills the table with CEA
+    k/T0/M per band while every band keeps the (a, n) of the tab that
+    covered its midpoint. Points are stubbed -- the CEA math has its own
+    suite (test_thermochem.py); this pins the EDITOR plumbing."""
+    from rocket_sim.ext.thermochem import ThermoPoint
+    from rocket_sim.gui import propellant_editor as editor_module
+
+    def fake_points(recipe, pressures):
+        return [ThermoPoint(pc, 1550.0, 1.125, 39.5, 905.0)
+                for pc in pressures]
+    monkeypatch.setattr(editor_module.thermochem, "points_for", fake_points)
+
+    editor = editor_module.PropellantEditor([_custom()])
+    matches = editor.listing.findItems("My KNSB", __import__(
+        "PySide6.QtCore", fromlist=["Qt"]).Qt.MatchFlag.MatchExactly)
+    editor.listing.setCurrentItem(matches[0])
+
+    source = editor._tabs_from_table()
+    editor._apply_thermochem(source, "KNSB (KNO3/sorbitol 65/35)",
+                             1.0e6, 9.0e6, 4)
+    tabs = editor._tabs_from_table()
+    assert len(tabs) == 4
+    assert tabs[0].min_pressure == pytest.approx(1.0e6)
+    assert tabs[-1].max_pressure == pytest.approx(9.0e6)
+    for tab in tabs:
+        assert (tab.k, tab.t, tab.m) == (1.125, 1550.0, 39.5)
+        assert (tab.a, tab.n) == (source[0].a, source[0].n)   # kept
+    assert "Generated 4" in editor.status.text()
+
+
 def test_the_panel_runs_with_a_user_propellant(app, tmp_path, monkeypatch):
     """End to end minus the worker: a user propellant lands in the combo and
     the motor config embeds ITS data, so the document is self-contained."""

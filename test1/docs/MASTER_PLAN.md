@@ -42,6 +42,15 @@ MEOP=max(Pc)(1+margin), thin-wall t_min=MEOP·SF·r_i/σ_y, t/D>0.1 플래그, b
 튜브질량/추진제 질량분율 4행(wall=0이면 숨김), 런 종료 시 UNDERSIZED면 경고 다이얼로그(stats와 같은
 size_case → 불일치 불가). **"Apply liner/tube to grain OD" 명시 버튼**(전 그레인 OD=보어−2(라이너+튜브),
 원자적 — 하나라도 무효면 무변경). 테스트 473개.
+**6.4b 코딩 완료, GUI 확인 대기**: `ext/thermochem.py` — KN 3종 레시피(KNO3+sorbitol/dextrose/sucrose,
+CRC 생성열), `cea_points`(live rocketcea) + `data/thermochem/*.json` 9점(1–12 MPa, `tools/gen_thermochem.py`로
+재생성) 오프라인 폴백, `points_for`가 자동 선택. **유효-M 규약**: CEA 원시 챔버 MW(35.4)를 탭에 넣으면
+우리 frozen c* 식이 CEA 평형 c*를 수 % 과대평가 → (γ,T₀)는 CEA, M은 c*_ideal(γ,R_u/M,T₀)=c*_CEA를 푸는
+유효값. **KNSB에서 M_eff=39.82 ≈ openMotor 39.9 — 규약의 외부 교차검증.** 생성 탭은 ψ=0 의미(2상 효과가
+M_eff에 내재 — 6.2 ψ를 얹으면 이중 계상). 편집기 "Generate tabs from thermochem..." 버튼(사용자 추진제
+전용): 레시피/압력범위/밴드 수 다이얼로그 → k/T₀/M 갱신, **각 밴드의 (a,n)은 중점을 덮던 기존 탭에서
+승계**(계획 요구), 저장은 여전히 명시적. 테스트 481개(라이브 CEA ↔ 베이크 파일 일치, 유효-M 왕복,
+KNSB=Nakka/openMotor 정합, 편집기 배선). Phase 6 코딩 전체 완료.
 **6.1 상세 (완료 기록)**: `fileio/testdata.py`(구분자 스니핑 테이블 로더 + burn_window 5% 규약),
 `ext/characterize.py`(Saint-Robert log-log LSQ, 단일시험 압력적분 — 엔진의 `cd·pc·at/(η·c*)` 체인의 역연산,
 η_c* = (At∫Pc dt/m_p)/c*_ideal, 다중시험 r̄=W/t_b 점), Results 오버레이(점선; SI 저장 + 런마다 표시단위
@@ -128,7 +137,7 @@ Phase 4를 손대기 전에 `docs/openmotor_notes.md` §3·§8을 읽을 것 —
 | 6.2 | two-phase 손실 + σp 온도 민감도 | M | USER | ✅ 확인됨 | 42a683f |
 | 6.3 | 케이스/하드웨어 모듈 | M | USER | ✅ **← GUI 확인 대기** | |
 | 6.4a | RocketCEA 스파이크 (타임박스) | S | headless | ✅ **가능** — cp314 휠 존재, KNSB Tc 1595K 검증 | |
-| 6.4b | 테이블 기반 열화학 | M | USER | ⬜ | |
+| 6.4b | 테이블 기반 열화학 | M | USER | ✅ **← GUI 확인 대기** | |
 | 7.1 | ChamberModel+GrainState3D 추출 (비트 동일) | L | headless | ⬜ | |
 | 7.2 | motor3d.py 다중 그레인 3D | L | USER | ⬜ | |
 | 7.3 | quasi-1D g_inlet 체인 (erosive 시) | M | headless | ⬜ | |

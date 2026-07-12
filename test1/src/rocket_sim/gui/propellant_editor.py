@@ -19,11 +19,12 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton, QTableWidget,
-    QTableWidgetItem, QVBoxLayout,
+    QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton,
+    QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
+from rocket_sim.ext import thermochem
 from rocket_sim.fileio import propellants as propellant_io
 from rocket_sim.gui import units
 from rocket_sim.propellant import BUILTIN_PROPELLANTS, Propellant, PropellantTab
@@ -116,8 +117,16 @@ class PropellantEditor(QDialog):
         self.remove_tab_button = QPushButton("Remove tab")
         self.add_tab_button.clicked.connect(self._add_tab_row)
         self.remove_tab_button.clicked.connect(self._remove_tab_row)
+        self.generate_button = QPushButton("Generate tabs from thermochem...")
+        self.generate_button.setToolTip(
+            "Replace k/T0/M with NASA-CEA equilibrium values for a KN-family "
+            "recipe (effective-M convention, docs/thermochem_feasibility.md). "
+            "The empirical a/n of the covering tabs are KEPT -- "
+            "thermochemistry never touches the ballistic law.")
+        self.generate_button.clicked.connect(self._generate_tabs)
         row_buttons.addWidget(self.add_tab_button)
         row_buttons.addWidget(self.remove_tab_button)
+        row_buttons.addWidget(self.generate_button)
         row_buttons.addStretch(1)
         self.save_button = QPushButton("Save to library")
         self.save_button.clicked.connect(self._save_current)
@@ -180,7 +189,7 @@ class PropellantEditor(QDialog):
                        self.psi_spin, self.cs_spin, self.sigma_spin,
                        self.tref_spin,
                        self.add_tab_button, self.remove_tab_button,
-                       self.save_button):
+                       self.generate_button, self.save_button):
             widget.setEnabled(not builtin)
         self.delete_button.setEnabled(not builtin)
         self.status.setText("Built-in propellants are read-only reference "
@@ -200,10 +209,13 @@ class PropellantEditor(QDialog):
         self.cs_spin.setValue(propellant.cs)
         self.sigma_spin.setValue(propellant.sigma_p)
         self.tref_spin.setValue(propellant.t_ref)
+        self._fill_tab_rows(propellant.tabs)
+
+    def _fill_tab_rows(self, tabs):
         per = units.preferences.si_per_unit("pressure")
         self.table.blockSignals(True)
-        self.table.setRowCount(len(propellant.tabs))
-        for row, tab in enumerate(propellant.tabs):
+        self.table.setRowCount(len(tabs))
+        for row, tab in enumerate(tabs):
             values = (tab.min_pressure / per, tab.max_pressure / per,
                       tab.a, tab.n, tab.k, tab.t, tab.m)
             for column, value in enumerate(values):
@@ -287,6 +299,45 @@ class PropellantEditor(QDialog):
         propellant_io.save_user_propellants(list(self._user.values()))
         self.library_changed = True
 
+    def _generate_tabs(self):
+        """Thermochem button: dialog for the recipe/range, then the table's
+        k/T0/M come from CEA while each band keeps the (a, n) of whichever
+        CURRENT tab covers its midpoint. Nothing is saved until the user
+        clicks Save to library, like any other edit."""
+        try:
+            source_tabs = self._tabs_from_table()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Fix the table first", str(exc))
+            return
+        if not source_tabs:
+            QMessageBox.warning(
+                self, "No tabs",
+                "Add at least one tab first: its (a, n) seed the "
+                "generated bands (thermochemistry never invents a burn law).")
+            return
+        dialog = ThermochemDialog(self)
+        if not dialog.exec():
+            return
+        self._apply_thermochem(source_tabs, *dialog.settings())
+
+    def _apply_thermochem(self, source_tabs, recipe_name, p_min, p_max, bands):
+        """Split from the button so tests can drive it without the dialog."""
+        edges = [p_min + i * (p_max - p_min) / bands for i in range(bands + 1)]
+        midpoints = [0.5 * (lo + hi) for lo, hi in zip(edges, edges[1:])]
+        try:
+            points = thermochem.points_for(recipe_name, midpoints)
+        except Exception as exc:   # noqa: BLE001 -- CEA's Fortran layer can
+            # fail in ways no exception list anticipates; a button must
+            # report, not crash the editor.
+            QMessageBox.warning(self, "Thermochemistry failed", str(exc))
+            return
+        self._fill_tab_rows(
+            thermochem.tabs_from_points(points, edges, source_tabs))
+        self.status.setText(
+            f"Generated {bands} tab(s) from {recipe_name}: k/T0/M are CEA "
+            "equilibrium values (effective-M convention); a/n carried over. "
+            "Review, then Save to library.")
+
     def _add_tab_row(self):
         row = self.table.rowCount()
         self.table.insertRow(row)
@@ -340,3 +391,54 @@ class PropellantEditor(QDialog):
                     fontsize=8)
         self._preview_fig.tight_layout()
         self.preview_canvas.draw_idle()
+
+
+class ThermochemDialog(QDialog):
+    """Recipe and pressure banding for 'Generate tabs from thermochem'."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Generate tabs from thermochemistry")
+        form = QFormLayout()
+        self.recipe_combo = QComboBox()
+        self.recipe_combo.addItems(list(thermochem.RECIPES))
+        form.addRow("Recipe", self.recipe_combo)
+        self.p_min_spin = QDoubleSpinBox()
+        self.p_min_spin.setRange(0.1, 50.0)
+        self.p_min_spin.setValue(1.0)
+        self.p_min_spin.setSuffix(" MPa")
+        self.p_max_spin = QDoubleSpinBox()
+        self.p_max_spin.setRange(0.2, 100.0)
+        self.p_max_spin.setValue(10.0)
+        self.p_max_spin.setSuffix(" MPa")
+        form.addRow("Min pressure", self.p_min_spin)
+        form.addRow("Max pressure", self.p_max_spin)
+        self.bands_spin = QSpinBox()
+        self.bands_spin.setRange(1, 9)
+        self.bands_spin.setValue(5)
+        form.addRow("Pressure bands", self.bands_spin)
+
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(QLabel(
+            "k/T0/M per band from NASA CEA (live if rocketcea is installed,\n"
+            "shipped reference table otherwise). a/n are kept from the\n"
+            "current table."))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                                   | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self._validate_and_accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _validate_and_accept(self):
+        if self.p_max_spin.value() <= self.p_min_spin.value():
+            QMessageBox.warning(self, "Bad range",
+                                "Max pressure must exceed min pressure.")
+            return
+        self.accept()
+
+    def settings(self):
+        return (self.recipe_combo.currentText(),
+                self.p_min_spin.value() * 1.0e6,
+                self.p_max_spin.value() * 1.0e6,
+                self.bands_spin.value())
